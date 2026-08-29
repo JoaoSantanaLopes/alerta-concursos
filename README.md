@@ -2,7 +2,7 @@
 
 Scraper do PCI Concursos que busca concursos por estado, filtra por região e área de interesse, e notifica via Telegram ou Email.
 
-Opcionalmente, analisa o PDF do edital com IA (Gemini ou Ollama local) e inclui um resumo na notificação.
+Opcionalmente, analisa a notícia do concurso com IA (Gemini ou Ollama local) e inclui um resumo na notificação.
 
 ## Estrutura
 
@@ -11,9 +11,10 @@ src/
 ├── main.py           # Orquestra tudo
 ├── config.py         # Carrega config.yaml e .env
 ├── scraper_pci.py    # Scraping do PCI Concursos
+├── localidades.py    # Municípios do IBGE, usados para resolver a região
 ├── repository.py     # Banco de dados (SQLite ou PostgreSQL)
 ├── notificar.py      # Notificação (Telegram ou Email)
-└── analisador.py     # Análise de editais por IA (Gemini ou Ollama)
+└── analisador.py     # Análise por IA (Gemini ou Ollama)
 ```
 
 ## Setup
@@ -42,27 +43,39 @@ python src/main.py
 ```yaml
 regiao:
   estado: MINAS GERAIS
+  uf: MG
   cidades:
     - Belo Horizonte
     - Betim
     - Contagem
-  orgaos:
-    - FHEMIG
-    - CEMIG
-    - UFMG
 ```
+
+A região é resolvida contra a lista oficial de municípios do estado (API do IBGE),
+procurando nomes de cidade no título do concurso, no texto da notícia e nos cargos.
+A regra é invertida em relação a uma lista de órgãos:
+
+- cita cidade **da** lista → entra no alerta principal
+- cita cidade **fora** da lista → descartado
+- **não cita cidade nenhuma** → vai para o grupo "revisar", em vez de sumir
+
+É por isso que não existe lista de órgãos: empregadores como hospitais municipais,
+fundações estaduais e consórcios intermunicipais não trazem a cidade no nome, e
+seriam perdidos por qualquer lista feita à mão.
 
 ### Área de interesse
 
-Edite a lista `keywords`. Exemplo para enfermagem:
+Use `radicais` (casam início de palavra) em vez de frases inteiras — é o que evita
+perder variações como "Analista de Sistema" no singular. Exemplo para enfermagem:
 
 ```yaml
 area:
-  keywords:
-    - enfermeiro
-    - enfermagem
-    - técnico de enfermagem
-    - auxiliar de enfermagem
+  radicais:
+    - enferm          # enfermeiro, enfermagem, enfermaria
+    - obstetr
+  siglas:             # casam como palavra inteira
+    - ux
+  exclusoes:          # mata falso positivo conhecido
+    - enfermidade
 ```
 
 ### Notificação
@@ -94,11 +107,15 @@ analise_ia:
 
   # Usados apenas quando tipo=ollama
   host: http://localhost:11434
-  max_chars_edital: 50000
+  max_chars: 8000
 
   prompt: |
-    Analise este edital...
+    Analise esta notícia...
 ```
+
+A análise usa o **texto da notícia** do concurso, não o PDF do edital: o PCI serve
+o PDF por JavaScript e o `robots.txt` do site bloqueia o acesso direto a ele. A
+notícia já traz lista de cargos, salários e prazos.
 
 ## O que configurar no `.env`
 
@@ -151,14 +168,15 @@ ollama list
 
 ## Como funciona
 
-1. Busca todos os concursos do estado no PCI Concursos
-2. Filtra pela região (cidades + órgãos)
-3. Remove concursos com inscrição encerrada
-4. Visita cada link e verifica se tem vaga na área de interesse
-5. Compara com o banco pra pegar só os novos
-6. Se `analise_ia.habilitado: true`, baixa o PDF do edital e analisa com a IA configurada
-7. Envia notificação pelo canal configurado
-8. Salva os links notificados no banco (apenas os enviados com sucesso)
+1. Busca os concursos do estado e da seção nacional no PCI Concursos
+2. Remove concursos com inscrição encerrada
+3. Descarta pelo título quem cita cidade fora da região
+4. Compara com o banco pra pegar só os novos (antes de baixar qualquer página)
+5. Visita cada link restante e, numa requisição só, pega os cargos e o texto da notícia
+6. Mantém quem tem vaga na área e não está fora da região
+7. Se `analise_ia.habilitado: true`, analisa a notícia com a IA configurada
+8. Envia em dois grupos: "na sua região" e "revisar — região não confirmada"
+9. Salva os links notificados no banco (apenas os enviados com sucesso)
 
 ## Agendar execução
 

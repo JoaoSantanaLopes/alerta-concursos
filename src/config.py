@@ -16,13 +16,15 @@ from dotenv import load_dotenv
 @dataclass(frozen=True)
 class RegiaoConfig:
     estado: str
+    uf: str
     cidades: list[str]
-    orgaos: list[str]
 
 
 @dataclass(frozen=True)
 class AreaConfig:
-    keywords: list[str]
+    radicais: list[str]
+    siglas: list[str]
+    exclusoes: list[str]
 
 
 # === Credenciais (do .env) ===
@@ -80,7 +82,7 @@ class AnaliseIAConfig:
     prompt: str
     gemini_api_key: str | None                  # preenchido se tipo=gemini
     host: str | None                            # preenchido se tipo=ollama
-    max_chars_edital: int                       # usado por ollama para truncar texto
+    max_chars: int                              # usado por ollama para truncar texto
 
 
 # === Raiz ===
@@ -92,7 +94,6 @@ class Config:
     notificacao: NotificacaoConfig
     banco: BancoConfig
     analise_ia: AnaliseIAConfig
-    output_dir: str
 
     @classmethod
     def load(cls, path: str | Path = "config.yaml") -> "Config":
@@ -112,7 +113,6 @@ class Config:
             notificacao=_build_notificacao(data["notificacao"]),
             banco=_build_banco(data["banco"]),
             analise_ia=_build_analise_ia(data.get("analise_ia", {})),
-            output_dir=data.get("output_dir", "output"),
         )
 
 
@@ -182,7 +182,7 @@ def _build_analise_ia(data: dict) -> AnaliseIAConfig:
     modelo = data.get("modelo", "gemini-2.5-flash")
     prompt = data.get("prompt", "")
     host = data.get("host")
-    max_chars_edital = data.get("max_chars_edital", 50000)
+    max_chars = data.get("max_chars", 8000)
 
     gemini_api_key = None
 
@@ -205,5 +205,5 @@ def _build_analise_ia(data: dict) -> AnaliseIAConfig:
         prompt=prompt,
         gemini_api_key=gemini_api_key,
         host=host,
-        max_chars_edital=max_chars_edital,
+        max_chars=max_chars,
     )

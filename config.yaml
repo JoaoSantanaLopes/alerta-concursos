@@ -2,7 +2,10 @@
 
 regiao:
   estado: MINAS GERAIS
+  uf: MG
 
+  # Municípios de interesse. O que citar cidade fora desta lista é descartado;
+  # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir.
   cidades:
     - Belo Horizonte
     - Betim
@@ -24,7 +27,7 @@ regiao:
     - Mateus Leme
     - São José da Lapa
     - Confins
-    - Mario Campos
+    - Mário Campos
     - Sarzedo
     - Raposos
     - Rio Acima
@@ -40,76 +43,48 @@ regiao:
     - Rio Manso
     - São Joaquim de Bicas
 
-  orgaos:
-    - FHEMIG
-    - CEMIG
-    - COPASA
-    - CBMMG
-    - PM - Polícia Militar
-    - PC - Polícia Civil
-    - SEJUSP
-    - SEPLAG
-    - SEE
-    - "SES "
-    - TJ - Tribunal de Justiça
-    - "TRE - "
-    - "TRF - "
-    - "TRT - "
-    - "MPE - "
-    - MP - Ministério Público
-    - "TCE - "
-    - TCEMG
-    - "DPE - "
-    - Defensoria Pública
-    - "AGE - "
-    - IPSEMG
-    - JUCEMG
-    - Prodemge
-    - Prodabel
-    - "MGS "
-    - UFMG
-    - CEFET
-    - IFMG
-    - EBSERH
-    - BDMG
-    - Hemominas
-    - Corpo de Bombeiros Militar de Minas
-    - Polícia Militar de Minas
-    - Polícia Civil de Minas
-    - Tribunal de Justiça do Estado de Minas
-    - Secretaria de Estado
-
 area:
-  keywords:
-    - tecnologia da informação
-    - analista de sistemas
-    - analista de ti
-    - analista de informática
-    - técnico em informática
-    - técnico de informática
-    - técnico de tecnologia
-    - técnico em tecnologia
-    - suporte de ti
-    - suporte em ti
-    - infraestrutura de ti
-    - segurança da informação
-    - banco de dados
-    - administrador de banco
+  # Radicais casam início de palavra: "comput" pega computação, computador,
+  # computacional. Prefira o radical à palavra inteira — é o que evita perder
+  # variações como "Analista de Sistema" no singular.
+  radicais:
+    - informat
+    - tecnolog
+    - comput
+    - sistema
+    - software
+    - hardware
+    - program
     - desenvolvedor
-    - programador
-    - programação
-    - ciência de dados
+    - banco de dados
+    - analise de dados
+    - ciencia de dados
     - cientista de dados
-    - governança de ti
-    - gestão de ti
-    - sistemas de informação
-    - engenheiro de software
+    - gestao da informacao
+    - processamento de dados
+    - seguranca da informacao
+    - infraestrutura
+    - cibernetic
     - devops
-    - web designer
-    - webdesigner
-    - informática
+    - rede
+    - web
+    - digital
 
-output_dir: output
+  siglas:
+    - ti
+    - tic
+
+
+  exclusoes:
+    - sistema de tratamento
+    - sistema de abastecimento
+    - sistema unico de saude
+    - suporte administrativo
+    - suporte nutricional
+    - rede de urgencia
+    - rede de saude
+    - rede municipal
+    - rede de ensino
 
 notificacao:
   canal: telegram  # telegram | email
@@ -133,14 +108,14 @@ analise_ia:
 
   # Usados apenas quando tipo=ollama
   host: http://localhost:11434
-  max_chars_edital: 50000
+  max_chars: 8000
 
-  # Prompt enviado ao modelo junto com o edital.
+  # Prompt enviado ao modelo junto com o texto da notícia do concurso.
   # IMPORTANTE:
   # - NÃO peça markdown na resposta (a notificação envia como texto puro)
   # - Mantenha o limite de ~500 palavras (mensagens longas são truncadas)
   prompt: |
-    Analise este edital de concurso público e extraia APENAS informações
+    Analise esta notícia de concurso público e extraia APENAS informações
     sobre cargos da área de Tecnologia da Informação.
 
     Responda no formato abaixo, sem formatação markdown, sem negrito, sem asteriscos:
@@ -152,8 +127,8 @@ analise_ia:
     Data da prova: (data ou "não informada")
     Regime: (CLT/estatutário/temporário)
     Carga horária: (horas semanais)
-    Conteúdo da prova: (listar os principais temas em uma linha, separados por vírgula)
 
-    Se não houver cargos de TI, responda apenas: "Sem cargos de TI neste edital."
+    Se a notícia não trouxer alguma informação, escreva "não informada".
+    Se não houver cargos de TI, responda apenas: "Sem cargos de TI neste concurso."
 
     Seja breve. Máximo 500 palavras.

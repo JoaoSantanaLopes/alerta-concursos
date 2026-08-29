@@ -1,45 +1,66 @@
+import sys
+import pandas as pd
 from config import Config
+from localidades import carregar_municipios, compilar_busca, normalizar
 from scraper_pci import (
     buscar_concursos,
-    filtrar_regiao,
-    filtrar_por_area,
+    compilar_area,
     filtrar_por_data,
+    filtrar_relevantes,
+    pre_filtrar_regiao,
 )
 from repository import criar_repositorio, filtrar_novos, salvar_notificados
 from notificar import criar_notificador
 
 
+SECOES_EXTRAS = ["NACIONAL"]
+
+
 def main():
     cfg = Config.load()
 
-    print("Buscando concursos...")
-    df_todos = buscar_concursos(cfg.regiao.estado)
+    print("Carregando municípios...")
+    municipios = compilar_busca(carregar_municipios(cfg.regiao.uf))
+    cidades_regiao = {normalizar(c) for c in cfg.regiao.cidades}
+    area = compilar_area(cfg.area.radicais, cfg.area.siglas)
 
-    print("Filtrando região...")
-    df_regiao = filtrar_regiao(df_todos, cfg.regiao.cidades, cfg.regiao.orgaos)
+    print("Buscando concursos...")
+    secoes = [cfg.regiao.estado] + SECOES_EXTRAS
+    frames = [f for f in (buscar_concursos(s) for s in secoes) if not f.empty]
+    df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
     print("Filtrando por data...")
-    df_regiao = filtrar_por_data(df_regiao)
+    df = filtrar_por_data(df)
 
-    print("Verificando vagas por área...")
-    df_area = filtrar_por_area(df_regiao, cfg.area.keywords)
+    print("Pré-filtrando região...")
+    df = pre_filtrar_regiao(df, municipios, cidades_regiao)
+
+    if df.empty:
+        print("Nenhum concurso na região.")
+        return
 
     print("Verificando novos...")
     repo = criar_repositorio(cfg.banco)
     try:
-        df_novos = filtrar_novos(df_area, repo)
+        df = filtrar_novos(df, repo)
+        if df.empty:
+            print("Nenhum concurso novo.")
+            return
+
+        print(f"Verificando {len(df)} concurso(s) por área e região...")
+        df_novos = filtrar_relevantes(df, municipios, cidades_regiao, area, cfg.area.exclusoes)
 
         if df_novos.empty:
-            print("Nenhum concurso novo.")
+            print("Nenhum concurso novo na área de interesse.")
             return
 
         if cfg.analise_ia.habilitado:
             from analisador import criar_analisador
-            print("Analisando editais com IA...")
-            analisador = criar_analisador(cfg.analise_ia, cfg.area.keywords)
+            print("Analisando com IA...")
+            analisador = criar_analisador(cfg.analise_ia)
             try:
                 df_novos["Análise IA"] = [
-                    analisador.analisar(row["Link"])
+                    analisador.analisar(row["Corpo"])
                     for _, row in df_novos.iterrows()
                 ]
             finally:
@@ -65,3 +86,4 @@ if __name__ == "__main__":
         main()
     except Exception as e:
         print(f"Erro: {e}")
+        sys.exit(1)
