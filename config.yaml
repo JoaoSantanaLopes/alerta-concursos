@@ -5,7 +5,7 @@ regiao:
   uf: MG
 
   # Municípios de interesse. O que citar cidade fora desta lista é descartado;
-  # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir.
+  # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir. 
   cidades:
     - Belo Horizonte
     - Betim
