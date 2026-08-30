@@ -94,8 +94,15 @@ notificacao:
     smtp_port: 587
 
 banco:
-  tipo: sqlite              # sqlite | postgres
+  tipo: dynamo              # sqlite | postgres | dynamo
+
   caminho: output/notificados.db   # usado só quando tipo=sqlite
+
+  # Usado só quando tipo=dynamo. A tabela precisa existir, com 'link' (String)
+  # como chave de partição. Omita 'regiao' para o boto3 resolver sozinho.
+  dynamo:
+    tabela: alerta-concursos-notificados
+    regiao: sa-east-1
 
 analise_ia:
   habilitado: false

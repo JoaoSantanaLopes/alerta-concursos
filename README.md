@@ -180,7 +180,7 @@ ollama list
 
 ## Agendar execução
 
-Use cron pra rodar automaticamente:
+### Local (cron)
 
 ```bash
 crontab -e
@@ -191,3 +191,44 @@ Adicione (exemplo: a cada 4 horas):
 ```
 0 */4 * * * cd /home/seu_usuario/rep/alerta-concursos && .venv/bin/python src/main.py
 ```
+
+### AWS Lambda
+
+O mesmo código roda nos dois lugares — o que muda é só o `banco.tipo`. Local usa
+`sqlite`; no Lambda use `dynamo`, porque o disco do Lambda não sobrevive entre
+execuções e o SQLite perderia o histórico de notificados a cada rodada.
+
+O handler é a própria função `main`, que aceita `event` e `context` e os ignora:
+
+```
+Handler: main.main
+Runtime: python3.12
+```
+
+Setup na AWS (manual, uma vez):
+
+1. Tabela DynamoDB `alerta-concursos-notificados`, chave de partição `link` (String),
+   capacidade **provisionada** com 5 RCU / 5 WCU e auto scaling desligado — a franquia
+   permanente de 25 RCU / 25 WCU do free tier só vale no modo provisionado; sob demanda
+   é cobrado por requisição desde a primeira
+2. Função Lambda `alerta-concursos` em `sa-east-1`, handler `main.main`, timeout 300s, memória 512 MB
+3. Na role de execução, além da `AWSLambdaBasicExecutionRole`, permitir `dynamodb:GetItem` e `dynamodb:PutItem` na tabela
+4. Variáveis de ambiente da função: `BOT_TOKEN` e `CHAT_ID`
+5. Regra do EventBridge apontando para a função (ex.: `rate(4 hours)`)
+6. Em `config.yaml`, `banco.tipo: dynamo`
+
+Deploy automático: coloque `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` nos
+secrets do repositório (Settings > Secrets and variables > Actions). Todo push na
+`main` que toque em `src/`, `config.yaml` ou `requirements-lambda.txt` empacota e
+republica a função via `.github/workflows/deploy.yml`.
+
+Testar a função publicada:
+
+```bash
+aws lambda invoke --function-name alerta-concursos --region sa-east-1 /dev/stdout
+```
+
+A análise por IA fica desabilitada no Lambda — o Ollama não roda lá, e as
+dependências de IA nem são empacotadas (veja `requirements-lambda.txt`). Para
+usar Gemini no Lambda, acrescente `google-genai` a esse arquivo e a
+`GEMINI_API_KEY` às variáveis da função.

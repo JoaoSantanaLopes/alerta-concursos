@@ -60,6 +60,12 @@ class EmailServerConfig:
 
 
 @dataclass(frozen=True)
+class DynamoConfig:
+    tabela: str
+    regiao: str | None                          # None deixa o boto3 resolver
+
+
+@dataclass(frozen=True)
 class NotificacaoConfig:
     canal: str                                  # "telegram" ou "email"
     telegram: TelegramCredentials | None
@@ -69,9 +75,10 @@ class NotificacaoConfig:
 
 @dataclass(frozen=True)
 class BancoConfig:
-    tipo: str                                   # "sqlite" ou "postgres"
+    tipo: str                                   # "sqlite", "postgres" ou "dynamo"
     caminho: str
     postgres: PostgresCredentials | None
+    dynamo: DynamoConfig | None
 
 
 @dataclass(frozen=True)
@@ -162,6 +169,8 @@ def _build_banco(data: dict) -> BancoConfig:
     caminho = data.get("caminho", "output/notificados.db")
 
     postgres = None
+    dynamo = None
+
     if tipo == "postgres":
         postgres = PostgresCredentials(
             host=_require_env("DB_HOST", "banco postgres"),
@@ -170,10 +179,17 @@ def _build_banco(data: dict) -> BancoConfig:
             password=_require_env("DB_PASSWORD", "banco postgres"),
             port=os.getenv("DB_PORT", "5432"),
         )
+    elif tipo == "dynamo":
+        if "dynamo" not in data:
+            raise ValueError("banco.tipo 'dynamo' selecionado mas bloco 'dynamo' ausente no config.yaml")
+        dynamo = DynamoConfig(
+            tabela=data["dynamo"]["tabela"],
+            regiao=data["dynamo"].get("regiao"),
+        )
     elif tipo != "sqlite":
         raise ValueError(f"banco.tipo '{tipo}' não suportado")
 
-    return BancoConfig(tipo=tipo, caminho=caminho, postgres=postgres)
+    return BancoConfig(tipo=tipo, caminho=caminho, postgres=postgres, dynamo=dynamo)
 
 
 def _build_analise_ia(data: dict) -> AnaliseIAConfig:

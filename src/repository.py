@@ -5,8 +5,9 @@ Recebe preferências e credenciais via Config.
 import os
 import sqlite3
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 import pandas as pd
-from config import BancoConfig, PostgresCredentials
+from config import BancoConfig, DynamoConfig, PostgresCredentials
 
 
 class Repository(ABC):
@@ -95,11 +96,35 @@ class PostgresRepository(Repository):
         self.conn.close()
 
 
+class DynamoRepository(Repository):
+    """A tabela deve existir, com 'link' (String) como chave de partição."""
+
+    def __init__(self, cfg: DynamoConfig):
+        import boto3
+        self.tabela = boto3.resource("dynamodb", region_name=cfg.regiao).Table(cfg.tabela)
+
+    def ja_notificado(self, link):
+        resposta = self.tabela.get_item(Key={"link": link})
+        return "Item" in resposta
+
+    def salvar(self, link, concurso):
+        self.tabela.put_item(Item={
+            "link": link,
+            "concurso": concurso,
+            "notificado_em": datetime.now(timezone.utc).isoformat(),
+        })
+
+    def fechar(self):
+        pass
+
+
 def criar_repositorio(cfg: BancoConfig) -> Repository:
     if cfg.tipo == "sqlite":
         return SQLiteRepository(cfg.caminho)
     if cfg.tipo == "postgres":
         return PostgresRepository(cfg.postgres)
+    if cfg.tipo == "dynamo":
+        return DynamoRepository(cfg.dynamo)
     raise ValueError(f"banco.tipo '{cfg.tipo}' não suportado")
 
 

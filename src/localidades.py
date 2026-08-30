@@ -3,10 +3,8 @@ Municípios do IBGE.
 Usado para identificar a região de um concurso a partir de um conjunto fechado
 de nomes oficiais, em vez de uma lista de órgãos mantida à mão.
 """
-import json
 import re
 import unicodedata
-from pathlib import Path
 import requests
 
 
@@ -22,25 +20,11 @@ def normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", sem_acento.replace("-", " ")).strip()
 
 
-def carregar_municipios(uf: str, cache_dir: str = "output") -> set[str]:
-    """
-    Nomes normalizados dos municípios da UF.
-    Grava uma cópia em disco a cada sucesso e recorre a ela se o IBGE falhar.
-    """
-    arquivo = Path(cache_dir) / f"municipios_{uf}.json"
-    try:
-        resp = requests.get(URL.format(uf=uf), timeout=30)
-        resp.raise_for_status()
-        nomes = sorted({normalizar(m["nome"]) for m in resp.json()})
-        arquivo.parent.mkdir(parents=True, exist_ok=True)
-        arquivo.write_text(json.dumps(nomes, ensure_ascii=False), encoding="utf-8")
-    except Exception as e:
-        if not arquivo.exists():
-            raise RuntimeError(f"IBGE indisponível e sem cache em {arquivo}: {e}")
-        print(f"  ⚠️ IBGE indisponível ({e}), usando cache local.")
-        nomes = json.loads(arquivo.read_text(encoding="utf-8"))
-
-    return set(nomes)
+def carregar_municipios(uf: str) -> set[str]:
+    """Nomes normalizados dos municípios da UF."""
+    resp = requests.get(URL.format(uf=uf), timeout=30)
+    resp.raise_for_status()
+    return {normalizar(m["nome"]) for m in resp.json()}
 
 
 def compilar_busca(municipios: set[str]) -> re.Pattern:

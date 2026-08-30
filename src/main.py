@@ -16,7 +16,7 @@ from notificar import criar_notificador
 SECOES_EXTRAS = ["NACIONAL"]
 
 
-def main():
+def main(event=None, context=None):
     cfg = Config.load()
 
     print("Carregando municípios...")
