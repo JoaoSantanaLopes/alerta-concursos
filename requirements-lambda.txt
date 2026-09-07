@@ -1,6 +1,5 @@
 # Dependências empacotadas no Lambda.
 requests
 beautifulsoup4
-pandas
 python-dotenv
 pyyaml

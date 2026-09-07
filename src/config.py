@@ -15,9 +15,9 @@ from dotenv import load_dotenv
 
 @dataclass(frozen=True)
 class RegiaoConfig:
-    estado: str
-    uf: str
-    cidades: list[str]
+    ufs: list[str]                              # vazio = todos os estados
+    cidades: list[str]                          # vazio = todas as cidades das ufs
+    incluir_nacional: bool
 
 
 @dataclass(frozen=True)
@@ -115,7 +115,7 @@ class Config:
         data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
 
         return cls(
-            regiao=RegiaoConfig(**data["regiao"]),
+            regiao=_build_regiao(data["regiao"]),
             area=AreaConfig(**data["area"]),
             notificacao=_build_notificacao(data["notificacao"]),
             banco=_build_banco(data["banco"]),
@@ -124,6 +124,33 @@ class Config:
 
 
 # === Helpers privados ===
+
+TODOS = {"todos", "todas", "*"}
+
+
+def _lista_ou_todos(valor) -> list[str]:
+    """Aceita lista, valor único ou 'todos'. 'todos' vira lista vazia."""
+    if valor is None:
+        return []
+    if isinstance(valor, str):
+        valor = [valor]
+    itens = [str(v).strip() for v in valor if str(v).strip()]
+    return [] if any(i.lower() in TODOS for i in itens) else itens
+
+
+def _build_regiao(data: dict) -> RegiaoConfig:
+    if "uf" in data or "estado" in data:
+        raise ValueError(
+            "regiao.uf e regiao.estado foram substituídos por regiao.ufs "
+            "(lista de siglas, ou 'todos')"
+        )
+
+    return RegiaoConfig(
+        ufs=[u.upper() for u in _lista_ou_todos(data.get("ufs"))],
+        cidades=_lista_ou_todos(data.get("cidades")),
+        incluir_nacional=data.get("incluir_nacional", True),
+    )
+
 
 def _require_env(nome: str, contexto: str) -> str:
     valor = os.getenv(nome)

@@ -1,11 +1,16 @@
 # Preferências de busca.
 
 regiao:
-  estado: MINAS GERAIS
-  uf: MG
+  # Estados a buscar, pelas siglas do IBGE. Use "todos" para o Brasil inteiro.
+  ufs:
+    - MG
+
+  # Concursos de abrangência nacional entram junto?
+  incluir_nacional: true
 
   # Municípios de interesse. O que citar cidade fora desta lista é descartado;
-  # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir. 
+  # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir.
+  # Use "todas" para aceitar qualquer cidade dos estados acima.
   cidades:
     - Belo Horizonte
     - Betim
@@ -69,18 +74,30 @@ area:
     - rede
     - web
     - digital
+    - suport
 
   siglas:
     - ti
     - tic
 
 
+  # Trechos apagados antes de procurar os radicais. O que sobra do cargo ainda
+  # vale, então "Professor EBTT - Informática" continua entrando.
   exclusoes:
     - sistema de tratamento
     - sistema de abastecimento
     - sistema unico de saude
+    - ensino basico, tecnico e tecnologico
+    - histologia dos sistemas
+    - programa de
+    - programa saude
+    - programa crianca
     - suporte administrativo
     - suporte nutricional
+    - suporte pedagogico
+    - suporte psicossocial
+    - suporte basico de vida
+    - suporte avancado de vida
     - rede de urgencia
     - rede de saude
     - rede municipal

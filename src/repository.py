@@ -6,7 +6,6 @@ import os
 import sqlite3
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-import pandas as pd
 from config import BancoConfig, DynamoConfig, PostgresCredentials
 
 
@@ -128,10 +127,10 @@ def criar_repositorio(cfg: BancoConfig) -> Repository:
     raise ValueError(f"banco.tipo '{cfg.tipo}' não suportado")
 
 
-def filtrar_novos(df, repositorio):
-    return df[~df["Link"].apply(repositorio.ja_notificado)].reset_index(drop=True)
+def filtrar_novos(concursos: list[dict], repositorio: Repository) -> list[dict]:
+    return [c for c in concursos if not repositorio.ja_notificado(c["Link"])]
 
 
-def salvar_notificados(df, repositorio):
-    for _, row in df.iterrows():
-        repositorio.salvar(row["Link"], row["Concurso"])
+def salvar_notificados(concursos: list[dict], repositorio: Repository) -> None:
+    for concurso in concursos:
+        repositorio.salvar(concurso["Link"], concurso["Concurso"])

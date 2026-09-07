@@ -6,7 +6,6 @@ import html
 import smtplib
 from abc import ABC, abstractmethod
 from email.mime.text import MIMEText
-import pandas as pd
 import requests
 from config import (
     EmailCredentials,
@@ -22,7 +21,7 @@ LIMITE_ANALISE = 2500
 
 GRUPOS = [
     (NA_REGIAO, "🔔 {n} concurso(s) novo(s) na sua região!"),
-    (INDETERMINADO, "🔎 {n} concurso(s) para revisar — região não confirmada"),
+    (INDETERMINADO, "🔎 {n} concurso(s) para revisar (região não confirmada)"),
 ]
 
 
@@ -32,53 +31,53 @@ def _esc(valor) -> str:
     return html.escape(str(valor))
 
 
-def _tem(row, coluna) -> bool:
-    return coluna in row and pd.notna(row[coluna]) and str(row[coluna]).strip() != ""
+def _tem(concurso: dict, chave: str) -> bool:
+    valor = concurso.get(chave)
+    return valor is not None and str(valor).strip() != ""
 
 
-def _analise(row) -> str:
-    texto = str(row["Análise IA"])
+def _analise(concurso: dict) -> str:
+    texto = str(concurso["Análise IA"])
     if len(texto) > LIMITE_ANALISE:
         texto = texto[:LIMITE_ANALISE] + "\n... (análise truncada)"
     return texto
 
 
-def _grupos(df: pd.DataFrame):
-    """Separa o DataFrame nos grupos de notificação, na ordem de GRUPOS."""
-    regioes = df["Região"] if "Região" in df else pd.Series(NA_REGIAO, index=df.index)
+def _grupos(concursos: list[dict]):
+    """Separa os concursos nos grupos de notificação, na ordem de GRUPOS."""
     for regiao, cabecalho in GRUPOS:
-        grupo = df[regioes == regiao]
-        if not grupo.empty:
+        grupo = [c for c in concursos if c.get("Região", NA_REGIAO) == regiao]
+        if grupo:
             yield cabecalho.format(n=len(grupo)), grupo
 
 
-def _formatar(row) -> str:
+def _formatar(concurso: dict) -> str:
     linhas = [
-        f"📌 <b>{_esc(row['Concurso'])}</b>",
-        f"💰 {_esc(row.get('Salário Até', '-'))} | 🎓 {_esc(row.get('Nível', '-'))} | 👥 {_esc(row.get('Vagas', '-'))} vaga(s)",
-        f"📅 Inscrição até: {_esc(row.get('Inscrição Até', '-'))}",
+        f"📌 <b>{_esc(concurso['Concurso'])}</b>",
+        f"💰 {_esc(concurso.get('Salário Até', '-'))} | 🎓 {_esc(concurso.get('Nível', '-'))} | 👥 {_esc(concurso.get('Vagas', '-'))} vaga(s)",
+        f"📅 Inscrição até: {_esc(concurso.get('Inscrição Até', '-'))}",
     ]
-    if _tem(row, "Cargos Encontrados"):
-        linhas.append(f"💼 {_esc(row['Cargos Encontrados'])}")
-    if row.get("Origem") == "NACIONAL":
+    if _tem(concurso, "Cargos Encontrados"):
+        linhas.append(f"💼 {_esc(concurso['Cargos Encontrados'])}")
+    if concurso.get("Origem") == "NACIONAL":
         linhas.append("🇧🇷 Abrangência nacional")
-    linhas.append(f"🔗 <a href=\"{_esc(row['Link'])}\">Ver edital</a>")
-    if _tem(row, "Análise IA"):
-        linhas.append(f"\n🤖 Análise:\n{_esc(_analise(row))}")
+    linhas.append(f"🔗 <a href=\"{_esc(concurso['Link'])}\">Ver edital</a>")
+    if _tem(concurso, "Análise IA"):
+        linhas.append(f"\n🤖 Análise:\n{_esc(_analise(concurso))}")
 
     msg = "\n".join(linhas)
     if len(msg) > LIMITE_TELEGRAM:
-        return f"📌 <b>{_esc(row['Concurso'])}</b>\n🔗 <a href=\"{_esc(row['Link'])}\">Ver edital</a>"
+        return f"📌 <b>{_esc(concurso['Concurso'])}</b>\n🔗 <a href=\"{_esc(concurso['Link'])}\">Ver edital</a>"
     return msg
 
 
-def _formatar_email(row) -> str:
-    texto = f"- {row['Concurso']} | {row.get('Salário Até', '-')} | Até {row.get('Inscrição Até', '-')}\n"
-    if _tem(row, "Cargos Encontrados"):
-        texto += f"  {row['Cargos Encontrados']}\n"
-    texto += f"  {row['Link']}\n"
-    if _tem(row, "Análise IA"):
-        texto += f"\n  Análise:\n{_analise(row)}\n"
+def _formatar_email(concurso: dict) -> str:
+    texto = f"- {concurso['Concurso']} | {concurso.get('Salário Até', '-')} | Até {concurso.get('Inscrição Até', '-')}\n"
+    if _tem(concurso, "Cargos Encontrados"):
+        texto += f"  {concurso['Cargos Encontrados']}\n"
+    texto += f"  {concurso['Link']}\n"
+    if _tem(concurso, "Análise IA"):
+        texto += f"\n  Análise:\n{_analise(concurso)}\n"
     return texto + "\n"
 
 
@@ -86,8 +85,8 @@ def _formatar_email(row) -> str:
 
 class Notifier(ABC):
     @abstractmethod
-    def enviar(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Retorna o DataFrame dos itens efetivamente enviados."""
+    def enviar(self, concursos: list[dict]) -> list[dict]:
+        """Retorna os concursos efetivamente enviados."""
         pass
 
 
@@ -96,25 +95,22 @@ class TelegramNotifier(Notifier):
         self.chat_id = creds.chat_id
         self.url = f"https://api.telegram.org/bot{creds.bot_token}/sendMessage"
 
-    def enviar(self, df):
-        if df.empty:
-            return df
-
+    def enviar(self, concursos):
         enviados = []
-        for cabecalho, grupo in _grupos(df):
+        for cabecalho, grupo in _grupos(concursos):
             try:
                 self._postar(f"<b>{html.escape(cabecalho)}</b>")
             except Exception as e:
                 print(f"⚠️ Falha no cabeçalho Telegram: {e}")
 
-            for idx, row in grupo.iterrows():
+            for concurso in grupo:
                 try:
-                    self._postar(_formatar(row))
-                    enviados.append(idx)
+                    self._postar(_formatar(concurso))
+                    enviados.append(concurso)
                 except Exception as e:
-                    print(f"⚠️ Falha ao enviar '{row['Concurso']}': {e}")
+                    print(f"⚠️ Falha ao enviar '{concurso['Concurso']}': {e}")
 
-        return df.loc[enviados]
+        return enviados
 
     def _postar(self, texto):
         payload = {
@@ -136,18 +132,15 @@ class EmailNotifier(Notifier):
         self.password = creds.password
         self.destinatario = creds.destinatario
 
-    def enviar(self, df):
-        if df.empty:
-            return df
-
+    def enviar(self, concursos):
         corpo = ""
-        for cabecalho, grupo in _grupos(df):
+        for cabecalho, grupo in _grupos(concursos):
             corpo += f"{cabecalho}\n\n"
-            for _, row in grupo.iterrows():
-                corpo += _formatar_email(row)
+            for concurso in grupo:
+                corpo += _formatar_email(concurso)
 
         msg = MIMEText(corpo)
-        msg["Subject"] = f"🔔 {len(df)} concurso(s) novo(s)"
+        msg["Subject"] = f"🔔 {len(concursos)} concurso(s) novo(s)"
         msg["From"] = self.user
         msg["To"] = self.destinatario
 
@@ -156,10 +149,10 @@ class EmailNotifier(Notifier):
                 server.starttls()
                 server.login(self.user, self.password)
                 server.send_message(msg)
-            return df
+            return concursos
         except Exception as e:
             print(f"⚠️ Falha ao enviar email: {e}")
-            return df.iloc[0:0]
+            return []
 
 
 def criar_notificador(cfg: NotificacaoConfig) -> Notifier:
