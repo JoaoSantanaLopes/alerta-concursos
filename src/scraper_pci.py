@@ -52,7 +52,7 @@ def ufs_do_concurso(secao: str, link: str, estados: list[dict]) -> list[str]:
     outros = re.search(rf"-((?:{UFS})(?:(?:-e)?-(?:{UFS}))+)-", link, re.IGNORECASE)
     citadas = {secao, *(outros[1].upper().split("-") if outros else [])}
     return [e["sigla"] for e in estados
-            if e["sigla"] in citadas or normalizar(e["regiao"]["nome"]).replace(" ", "").upper() == secao]
+            if e["sigla"] in citadas or normalizar(e["regiao"]).replace(" ", "").upper() == secao]
 
 
 def detalhar(concurso: dict) -> dict:

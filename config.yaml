@@ -1,7 +1,86 @@
 # Regras do programa. As pessoas, com região e área de cada uma, ficam só no banco.
 
-# Áreas que cada pessoa pode escolher, pelo nome.
+# Áreas que viram botões no cadastro. O que cada lista faz está explicado em TI, no fim.
 areas:
+  Administrativo:
+    radicais: [administrat, administrac, administrador, auxiliar de secretaria, secretaria escolar,
+               secretaria legislativa, secretario, secretariado, escriturari, recepcion, telefonist, almoxari,
+               arquivist, recursos humanos, agente legislativ, assistente legislativ, auxiliar legislativ,
+               tecnico legislativ, agente de contratac, pregoeiro]
+    siglas: [rh]
+    ambiguas: [atendente]  # "Atendente Geral" entra, "Atendente de Farmácia" não
+    complementos: [geral, legislativ]
+    exclusoes: [apoio da administracao, servicos da administracao, viatura administrativa]
+
+  Arquitetura:
+    radicais: [arquitet, urbanis]
+    exclusoes: [arquitetura de computador, arquitetura de software]
+
+  Contabilidade e Fiscal:
+    radicais: [contador, contab, auditor, tribut, tesour, economi, financ, orcament, controle interno,
+               controlador interno, controlador geral, controladoria]
+    ambiguas: [fiscal]  # "Fiscal de Rendas" entra, "Fiscal de Obras" não
+    complementos: [municipa, estadua, federa, fazend, receita, renda, arrecad, postura]
+    exclusoes: [fiscal sanitari, enfermeiro fiscal, farmaceutico fiscal]
+
+  Direito:
+    radicais: [advoga, procurador, juridic, direito, defensor, juiz, promotor de justica, judiciari, oficial de justica,
+               delegado]
+    exclusoes: [procuradoria, defensoria, direitos]
+
+  Educação Infantil e Pedagogia:
+    radicais: [pedagog, psicopedagog, educacao infantil, anos iniciais, series iniciais, alfabetiz, educacao especial,
+               creche, bercar, professor de pre escola, auxiliar de sala, desenvolvimento infantil, regente de turma,
+               professor de apoio, apoio escolar, orientador educac, orientador escolar, supervisor escolar,
+               supervisor de ensino]
+    siglas: [professor i, professor de educacao basica i, peb i]
+    ambiguas: [educador, monitor, cuidador, mediador]  # "Monitor Escolar" entra, "Educador Físico" não
+    complementos: [educac, escola, infant, crianc, alun, estudant, sala, apoio, aprendiz]
+    exclusoes: [auxilio creche, assistencia pre escolar]
+
+  Enfermagem:
+    radicais: [enferm, obstetriz]
+
+  Engenharia:
+    radicais: [engenh, agronom, edificac, topogra, agrimens, desenhista, projetista]
+
+  Farmácia:
+    radicais: [farmac, bioquimic, analises clinicas]
+    exclusoes: [beneficio farmacia, auxilio farmacia]
+
+  Fisioterapia:
+    radicais: [fisioterap]
+
+  Fonoaudiologia:
+    radicais: [fonoaudiolog]
+
+  Medicina:
+    radicais: [medico, medicina, clinica medica, clinico geral, anestesi, cardiolog, dermatolog, ginecolog, neurolog,
+               ortopedist, pediatr, psiquiatr]
+    siglas: [medica, medicas]
+    exclusoes: [medico veterinari, medicina veterinari, fisica medica, cobertura medica, regulacao medica]
+
+  Nutrição:
+    radicais: [nutric]
+
+  Odontologia:
+    radicais: [odonto, dentist, dentari, ortodont, dental, saude bucal]
+
+  Professor (todas as matérias):
+    radicais: [professor, docente]
+
+  Psicologia:
+    radicais: [psicolog, psicopedag, psicoterap]
+
+  Serviço Social:
+    radicais: [assistente social, assistentes sociais, servico social, orientador social]
+
+  Terapia Ocupacional:
+    radicais: [terapeuta ocupac, terapia ocupac]
+
+  Veterinária:
+    radicais: [veterinar, zootec]
+
   TI:
     # Sempre contam. Casam início de palavra: "comput" pega computação, computador,
     # computacional. Prefira o radical à palavra inteira, para não perder variações.

@@ -27,18 +27,17 @@ def ainda_aberto(concurso: dict) -> bool:
 def resolver_regiao(concurso: dict, texto: str, pessoa: dict, municipios: dict) -> str:
     """Compara as cidades citadas no texto com as da pessoa. Sem 'UFs', o concurso é nacional."""
     if concurso["UFs"]:
-        ufs = set(concurso["UFs"]) & set(pessoa["ufs"])
+        ufs = set(concurso["UFs"]) & set(pessoa["lugares"])
     else:
-        ufs = pessoa["ufs"] if pessoa["incluir_nacional"] else []
+        ufs = pessoa["lugares"] if pessoa["incluir_nacional"] else []
     if not ufs:
         return FORA
 
-    pedidas = ", ".join(f"de {c.title()}" for c in pessoa["cidades"])
     resultado = INDETERMINADO
     for uf in ufs:
         citadas = encontrar(texto, municipios[uf])
-        # Estado em que a pessoa não listou nenhuma cidade vale inteiro.
-        if citadas & (encontrar(pedidas, municipios[uf]) or citadas):
+        # Estado sem nenhuma cidade na lista vale inteiro.
+        if citadas & (set(map(normalizar, pessoa["lugares"][uf])) or citadas):
             return NA_REGIAO
         if citadas:
             resultado = FORA
@@ -60,12 +59,14 @@ def cargos_da_area(cargos: list[str], area: dict) -> list[str]:
     complemento = rf"(?:(?:d[aeo]s?|para) |(?=\w+(?:{ADJETIVO})\b))"
     ambiguas = rf"(?:{juntar('ambiguas')})s?\b(?! {complemento}(?!{certas}|{juntar('complementos')}))"
     padrao = rf"\b(?:{certas}|{ambiguas})"
-    # " - " separa o cargo do local ou da lotação, e não liga um complemento.
-    return [c for c in dict.fromkeys(cargos)
-            if re.search(padrao, re.sub(juntar("exclusoes"), " ", normalizar(c.replace(" - ", ", "))))]
+    def limpar(cargo):
+        # " - " separa o cargo do local ou da lotação, e não liga um complemento. "Médico(a)" é "Médico".
+        return re.sub(juntar("exclusoes"), " ", normalizar(cargo.replace(" - ", ", ").replace("(a)", "")))
+
+    return [c for c in dict.fromkeys(cargos) if re.search(padrao, limpar(c))]
 
 
-def aceita_local(cargo: str, ufs: list[str]) -> bool:
+def aceita_local(cargo: str, ufs) -> bool:
     """
     'Informática (Manaus-AM)' só serve para quem pediu o AM. A sigla só conta colada a um
     nome: em 'Sistemas de Computação (SC)' ou '15 AC' ela não é estado. Na dúvida, aceita.
@@ -90,7 +91,7 @@ def descrever_salario(concurso: dict, cargos: list[str]) -> str:
 def avaliar(concurso: dict, pessoa: dict, municipios: dict) -> dict | None:
     """O concurso com 'Cargos Encontrados' e 'Região', ou None se não interessa à pessoa."""
     cargos = [c for c in cargos_da_area(concurso["Cargos"], pessoa["area"])
-              if aceita_local(c, pessoa["ufs"])]
+              if aceita_local(c, pessoa["lugares"])]
     if not cargos:
         return None
     texto = " | ".join([concurso["Concurso"], concurso["Corpo"], *concurso["Cargos"]])

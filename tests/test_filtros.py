@@ -9,15 +9,16 @@ from filtros import (
 )
 from localidades import compilar_municipios
 
-TI = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))["areas"]["TI"]
+AREAS = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))["areas"]
+TI = AREAS["TI"]
 MUNICIPIOS = {
     "MG": compilar_municipios(["Belo Horizonte", "Betim", "Uberaba", "Florestal", "Datas", "João Pinheiro"]),
     "RJ": compilar_municipios(["Rio de Janeiro", "Niterói"]),
 }
 
 
-def pessoa(ufs, cidades=(), nacional=True):
-    return {"ufs": ufs, "cidades": cidades, "incluir_nacional": nacional, "area": TI}
+def pessoa(lugares, nacional=True):
+    return {"lugares": lugares, "incluir_nacional": nacional, "area": TI}
 
 
 def concurso(titulo, ufs, prazo="-", situacao=""):
@@ -26,8 +27,8 @@ def concurso(titulo, ufs, prazo="-", situacao=""):
 
 class Filtros(unittest.TestCase):
     def test_regiao(self):
-        mg, rj = pessoa(["MG"]), pessoa(["RJ"])
-        so_betim = pessoa(["MG", "RJ"], ["betim"])
+        mg, rj = pessoa({"MG": []}), pessoa({"RJ": []})
+        so_betim = pessoa({"MG": ["Betim"], "RJ": []})
         for titulo, ufs, quem, esperado in [
             ("Prefeitura de Niterói-RJ", ["RJ"], rj, NA_REGIAO),
             ("Prefeitura de Niterói-RJ", ["RJ"], mg, FORA),
@@ -37,12 +38,12 @@ class Filtros(unittest.TestCase):
             ("Prefeitura de Niterói-RJ", ["RJ"], so_betim, NA_REGIAO),
             ("Concurso UFMG", ["MG"], so_betim, INDETERMINADO),
             ("Concurso CGU", [], mg, INDETERMINADO),
-            ("Concurso CGU", [], pessoa(["MG"], nacional=False), FORA),
+            ("Concurso CGU", [], pessoa({"MG": []}, nacional=False), FORA),
             ("Veja as datas", ["MG"], mg, INDETERMINADO),
             ("Engenharia Florestal", ["MG"], mg, INDETERMINADO),
             ("FJP - Fundação João Pinheiro", ["MG"], so_betim, INDETERMINADO),
             ("Prefeitura de João Pinheiro", ["MG"], so_betim, FORA),
-            ("Prefeitura de Florestal", ["MG"], pessoa(["MG"], ["Florestal"]), NA_REGIAO),
+            ("Prefeitura de Florestal", ["MG"], pessoa({"MG": ["Florestal"]}), NA_REGIAO),
         ]:
             with self.subTest(titulo=titulo, quem=quem):
                 self.assertEqual(resolver_regiao(concurso(titulo, ufs), titulo, quem, MUNICIPIOS), esperado)
@@ -58,6 +59,20 @@ class Filtros(unittest.TestCase):
                "Professor do Ensino Básico, Técnico e Tecnológico - Física",
                "Instituto Federal de Educação, Ciência e Tecnologia de Minas Gerais"]
         self.assertEqual(cargos_da_area(sim + nao, TI), sim)
+
+    def test_areas_prontas(self):
+        for area, sim, nao in [
+            ("Administrativo", ["Secretário(a) Escolar", "Atendente Geral", "Assistente em Administração"],
+             ["Atendente de Farmácia", "Motorista - Secretaria de Saúde"]),
+            ("Contabilidade e Fiscal", ["Fiscal", "Fiscal de Rendas", "Técnico Contábil"],
+             ["Fiscal de Obras", "Fiscal Sanitário"]),
+            ("Direito", ["Advogado", "Procurador Municipal"], ["Psicólogo da Defensoria", "Direitos Humanos"]),
+            ("Educação Infantil e Pedagogia", ["Pedagogo", "PEB I", "Monitor de Creche", "Cuidador Escolar"],
+             ["PEB II - Artes", "Educador(a) Físico(a)", "Monitor de Transporte Escolar", "Cuidador de Idosos"]),
+            ("Medicina", ["Médico(a)", "Pediatra", "Clínica Médica"], ["Médico(a) Veterinário(a)", "Odontopediatra"]),
+        ]:
+            with self.subTest(area):
+                self.assertEqual(cargos_da_area(sim + nao, AREAS[area]), sim)
 
     def test_area_com_listas_vazias(self):
         area = {"radicais": ["enferm"], "siglas": [], "ambiguas": None}

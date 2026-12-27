@@ -95,15 +95,15 @@ def main(event=None, context=None):
 def executar(cfg: dict, repo) -> None:
     fim = time.monotonic() + TEMPO_DE_BUSCA
     # Fica de fora quem pausou ou ainda não respondeu a última pergunta do cadastro.
-    pessoas = {id_: {**{campo: p[campo] for campo in bot.PERGUNTAS}, "area": cfg["areas"].get(str(p["area"]), p["area"])}
+    pessoas = {id_: {**p, "area": cfg["areas"].get(str(p["area"]), p["area"])}
                for id_, p in repo.ler("pessoas").get("pessoas", {}).items()
-               if "incluir_nacional" in p and not p.get("pausado")}
+               if "lugares" in p and not p.get("pausado")}
     if not pessoas:
         raise RuntimeError("ninguém cadastrado")
 
     # Soma o que todos pediram, para buscar cada estado uma vez só.
     estados = carregar_estados()
-    ufs = sorted({uf for p in pessoas.values() for uf in p["ufs"]})
+    ufs = sorted({uf for p in pessoas.values() for uf in p["lugares"]})
     municipios = {uf: carregar_municipios(uf) for uf in ufs}
 
     lidos, erros = [], []
@@ -114,27 +114,30 @@ def executar(cfg: dict, repo) -> None:
             # Uma fonte fora do ar não impede o aviso da outra.
             erros.append(f"{fonte.NOME}: {e}")
 
-    for numero, (id_, pessoa) in enumerate(pessoas.items(), 1):
-        pendentes = [{**item["Concurso"], **item["Pagina"]} for item in lidos if id_ in item["Pendentes"]]
-        avisos = [a for c in pendentes if ainda_aberto(c) and (a := avaliar(c, pessoa, municipios))]
-        novos = tirar_repetidos(avisos, id_, municipios, repo)
-        enviados = enviar(novos, id_, cfg["notificacao"])
-        for c in enviados:
-            if c["Chave"]:
-                recebido = repo.ler(c["Chave"]).get("enviado_para", {})
-                repo.gravar(c["Chave"], concurso=c["Concurso"], enviado_para={**recebido, id_: c["Fonte"]})
-        # O repetido conta como recebido. O que falhou é tentado de novo na próxima.
-        entregues = {a["Link"] for a in avisos} - {c["Link"] for c in novos if c not in enviados}
+    try:
+        for numero, (id_, pessoa) in enumerate(pessoas.items(), 1):
+            pendentes = [{**item["Concurso"], **item["Pagina"]} for item in lidos if id_ in item["Pendentes"]]
+            avisos = [a for c in pendentes if ainda_aberto(c) and (a := avaliar(c, pessoa, municipios))]
+            novos = tirar_repetidos(avisos, id_, municipios, repo)
+            enviados = enviar(novos, id_, cfg["notificacao"])
+            # O repetido conta como recebido. O que falhou é tentado de novo na próxima.
+            entregues = {a["Link"] for a in avisos} - {c["Link"] for c in novos if c not in enviados}
+            for item in lidos:
+                if item["Concurso"]["Link"] in entregues:
+                    item["Recebido"][id_] = item["Concurso"]["Fonte"]
+                    item["Gravar"] = True
+            for c in enviados:
+                if c["Chave"]:
+                    recebido = repo.ler(c["Chave"]).get("enviado_para", {})
+                    repo.gravar(c["Chave"], concurso=c["Concurso"], enviado_para={**recebido, id_: c["Fonte"]})
+            print(f"Pessoa {numero}: {len(enviados)} de {len(novos)} concurso(s) enviados.")
+    finally:
+        # Mesmo com erro no meio, para não reabrir as páginas nem repetir os avisos já enviados.
         for item in lidos:
-            if item["Concurso"]["Link"] in entregues:
-                item["Recebido"][id_] = item["Concurso"]["Fonte"]
-                item["Gravar"] = True
-        print(f"Pessoa {numero}: {len(enviados)} de {len(novos)} concurso(s) enviados.")
-
-    for item in lidos:
-        if item["Gravar"]:
-            repo.gravar(item["Concurso"]["Link"], concurso=item["Concurso"]["Concurso"], enviado_para=item["Recebido"],
-                        assinatura=item["Assinatura"], pagina=compactar(item["Pagina"]))
+            if item["Gravar"]:
+                repo.gravar(item["Concurso"]["Link"], concurso=item["Concurso"]["Concurso"],
+                            enviado_para=item["Recebido"], assinatura=item["Assinatura"],
+                            pagina=compactar(item["Pagina"]))
 
     if erros:
         raise RuntimeError("; ".join(erros))
