@@ -46,8 +46,10 @@ class Bot(unittest.TestCase):
         self.assertEqual(opcoes, ["Pronto"])
         self.assertIn("SP: estado inteiro", self.dizer("Estado inteiro (SP)")[0])
         self.assertEqual(self.dizer("Pronto"), (bot.PERGUNTAS["incluir_nacional"], ["Sim", "Não"]))
-        self.assertIn("domingos", self.dizer("Não")[0])
-        self.assertEqual(self.pessoa(), {"area": "TI", "incluir_nacional": False,
+        self.assertEqual(self.dizer("Não"), (bot.PERGUNTAS["salario_minimo"],
+                                             ["Qualquer um", "R$ 2.000", "R$ 3.000", "R$ 5.000"]))
+        self.assertIn("A partir de R$ 3.000", self.dizer("R$ 3.000")[0])
+        self.assertEqual(self.pessoa(), {"area": "TI", "incluir_nacional": False, "salario_minimo": 3000, "pausado": False,
                                          "lugares": {"MG": ["Betim", "Belo Horizonte", "Santa Luzia"], "SP": []}})
         self.assertEqual(self.dizer("oi")[0], bot.AJUDA)
 
@@ -69,7 +71,12 @@ class Bot(unittest.TestCase):
         self.assertEqual(self.dizer("Uberaba")[1], [SO_BETIM, REGIAO, ESTADO])
         self.dizer(ESTADO, "pronto")
         self.assertEqual(self.dizer("talvez"), ("Responda Sim ou Não.", ["Sim", "Não"]))
-        self.assertIn("enferm, RH", self.dizer("sim")[0])
+        self.dizer("sim")
+        for texto in ("pouco", "300", "3.5", "99999999"):
+            self.assertIn("valor por mês", self.dizer(texto)[0])
+        texto = self.dizer("qualquer um")[0]
+        self.assertIn("enferm, RH", texto)
+        self.assertIn("Qualquer salário", texto)
         self.assertEqual(self.pessoa()["area"], {"radicais": ["enferm"], "siglas": ["RH"]})
 
     def test_escolha_da_cidade(self):
@@ -91,7 +98,7 @@ class Bot(unittest.TestCase):
             (["Betim", REGIAO, "Estado inteiro (PB)"], {"MG": ["Betim", "Belo Horizonte", "Santa Luzia"], "PB": []}),
         ]:
             with self.subTest(textos):
-                self.dizer("/preferencias", "TI", *textos, "pronto", "sim")
+                self.dizer("/preferencias", "TI", *textos, "pronto", "sim", "3000")
                 self.assertEqual(self.pessoa()["lugares"], esperado)
         self.dizer("/preferencias", "TI", *(f"Estado inteiro ({uf})" for uf in ("RJ", "SP", "BA", "PR", "SC")), "Betim")
         self.assertIn("até 5", self.dizer(SO_BETIM)[0])
@@ -104,19 +111,30 @@ class Bot(unittest.TestCase):
         self.assertEqual(self.dizer("Betim")[1], [SO_BETIM, REGIAO, ESTADO])
 
     def test_comandos(self):
-        self.dizer("/start segredo", "TI", "Estado inteiro (SP)", "pronto", "sim", "/pausar")
+        self.dizer("/start segredo", "TI", "Estado inteiro (SP)", "pronto", "sim", "qualquer um", "/pausar")
         self.assertTrue(self.pessoa()["pausado"])
         self.dizer("/voltar")
         self.assertFalse(self.pessoa()["pausado"])
         # As preferências antigas valem até a última resposta.
         self.dizer("/preferencias", "enferm", ESTADO, "pronto")
         self.assertEqual((self.pessoa()["area"], self.pessoa()["lugares"]), ("TI", {"SP": []}))
-        self.dizer("não")
+        self.dizer("não", "2000")
         self.assertEqual(self.pessoa()["lugares"], {"MG": []})
         self.dizer("/start segredo", id_=8)
         self.dizer("/sair")
         self.assertIsNone(self.pessoa())
         self.assertIsNotNone(self.pessoa("8"))
+
+    def test_muda_so_o_salario(self):
+        self.dizer("/start segredo")
+        self.assertIn("Antes, responda", self.dizer("/salario")[0])
+        self.dizer("TI", ESTADO, "pronto", "sim", "qualquer um", "/pausar")
+        antes = self.pessoa()
+        for texto, valor in {"3000": 3000, "R$ 3.000,00": 3000, "3,5 mil": 3500, "3.5 mil": 3500, "4mil": 4000,
+                             "10.000 reais": 10000, "Qualquer um": 0}.items():
+            with self.subTest(texto):
+                self.dizer("/salario", texto)
+                self.assertEqual(self.pessoa(), {**antes, "salario_minimo": valor})
 
     def test_quem_bloqueia_fica_pausado(self):
         self.dizer("/start segredo")

@@ -10,18 +10,22 @@ from notificar import _telegram
 
 
 PERGUNTAS = {
-    "area": "👋 São só 3 perguntas.\n\n<b>1. Qual é a sua área?</b>\n"
+    "area": "👋 São só 4 perguntas.\n\n<b>Qual é a sua área?</b>\n"
             "Toque em uma opção. Se nenhuma servir, escreva o começo das palavras do cargo, separadas por vírgula: "
             "<i>matemat, estatist</i> pega matemática, estatística e estatístico.",
-    "lugares": "<b>2. Onde você quer trabalhar?</b>\nEscreva o nome de uma cidade, como <i>Betim</i>.",
+    "lugares": "<b>Onde você quer trabalhar?</b>\nEscreva o nome de uma cidade, como <i>Betim</i>.",
     "mais": "<b>Quer mais algum lugar?</b>\nEscreva outra cidade, de qualquer estado. "
             "Se não quiser, toque em Pronto.",
     "alcance": "Até onde você iria?",
-    "incluir_nacional": "<b>3. Quer também os concursos nacionais?</b>\n"
+    "incluir_nacional": "<b>Quer também os concursos nacionais?</b>\n"
                         "São os que valem para o país todo, como o da Receita Federal.",
+    "salario_minimo": "<b>Qual o menor salário que te interessa?</b>\n"
+                      "Toque em uma opção ou escreva o valor por mês. "
+                      "Quando o site não disser quanto o cargo paga, eu aviso mesmo assim.",
 }
-AJUDA = ("Os avisos chegam aos domingos.\n\n/preferencias para mudar o que você recebe\n/pausar para dar um tempo\n"
-         "/voltar para receber de novo\n/sair para apagar seu cadastro")
+AJUDA = ("Os avisos chegam aos domingos.\n\n/preferencias para mudar o que você recebe\n"
+         "/salario para mudar só o salário\n/pausar para dar um tempo\n/voltar para receber de novo\n"
+         "/sair para apagar seu cadastro")
 
 
 def segredo() -> str:
@@ -73,6 +77,10 @@ def atender(update: dict, areas: dict, repo) -> None:
         # As respostas ficam à parte até a última, e as preferências antigas valem até lá.
         pessoa.update(pausado=False, cadastro={"passo": "area", "lugares": {}})
         resposta, opcoes = perguntar(pessoa["cadastro"], areas)
+    elif comando == "/salario" and "lugares" in pessoa:
+        pessoa.pop("cadastro", None)
+        pessoa["cadastro"] = {**pessoa, "passo": "salario_minimo"}
+        resposta, opcoes = perguntar(pessoa["cadastro"], areas)
     elif comando in ("/pausar", "/voltar"):
         pessoa["pausado"] = comando == "/pausar"
         resposta = "Avisos pausados. Use /voltar quando quiser." if pessoa["pausado"] else "Avisos ligados de novo."
@@ -89,7 +97,7 @@ def atender(update: dict, areas: dict, repo) -> None:
             print(f"IBGE não respondeu: {type(e).__name__}")
             resposta = "Não consegui consultar a lista de cidades. Mande de novo daqui a pouco."
         if "passo" not in cadastro:
-            pessoa = cadastro
+            pessoa = {**cadastro, "pausado": pessoa.get("pausado", False)}
     else:
         resposta = AJUDA
     repo.gravar("pessoas", pessoas={**pessoas, id_: pessoa})
@@ -101,15 +109,17 @@ def perguntar(cadastro: dict, areas: dict) -> tuple[str, list | None]:
     passo = cadastro.get("passo")
     lugares = "\n".join(f"📍 {uf}: {resumir(cidades)}" for uf, cidades in cadastro["lugares"].items())
     if passo is None:
-        area = cadastro["area"]
+        area, minimo = cadastro["area"], f"{cadastro['salario_minimo']:,}".replace(",", ".")
         area = area if isinstance(area, str) else ", ".join(area["radicais"] + area["siglas"])
         return (f"✅ <b>Pronto!</b>\n\n💼 {escape(area)}\n{lugares}\n"
-                f"🇧🇷 Nacionais: {'sim' if cadastro['incluir_nacional'] else 'não'}\n\n{AJUDA}"), None
+                f"🇧🇷 Nacionais: {'sim' if cadastro['incluir_nacional'] else 'não'}\n"
+                f"💰 {'Qualquer salário' if minimo == '0' else f'A partir de R$ {minimo}'}\n\n{AJUDA}"), None
     if passo == "lugares" and lugares:
         return f"{lugares}\n\n{PERGUNTAS['mais']}", ["Pronto"]
     if passo == "alcance":
         return f"📍 <b>{cadastro['cidade']}</b>\n{PERGUNTAS['alcance']}", list(alcances(cadastro["cidade"]))
-    return PERGUNTAS[passo], {"area": list(areas), "incluir_nacional": ["Sim", "Não"]}.get(passo)
+    return PERGUNTAS[passo], {"area": list(areas), "incluir_nacional": ["Sim", "Não"],
+                              "salario_minimo": ["Qualquer um", "R$ 2.000", "R$ 3.000", "R$ 5.000"]}.get(passo)
 
 
 def resumir(cidades: list[str]) -> str:
@@ -123,6 +133,8 @@ def responder(cadastro: dict, texto: str, areas: dict) -> None:
     passo, resposta = cadastro["passo"], normalizar(texto)
     if not resposta:
         raise ValueError("Não entendi. Responda com um texto.")
+    if texto.startswith("/"):
+        raise ValueError("Antes, responda à última pergunta. Para recomeçar, use /preferencias.")
 
     if passo == "area":
         prontas = {normalizar(nome): nome for nome in areas}
@@ -158,11 +170,30 @@ def responder(cadastro: dict, texto: str, areas: dict) -> None:
         cadastro["passo"] = "lugares"
         adicionar(cadastro["lugares"], cadastro.pop("cidade")[-2:], opcoes[texto])
 
-    else:
+    elif passo == "incluir_nacional":
         if resposta not in ("sim", "nao"):
             raise ValueError("Responda Sim ou Não.")
         cadastro["incluir_nacional"] = resposta == "sim"
+        cadastro["passo"] = "salario_minimo"
+
+    else:
+        cadastro["salario_minimo"] = ler_salario(resposta)
         del cadastro["passo"]
+
+
+def ler_salario(resposta: str) -> int:
+    """Aceita '3000', 'R$ 3.000,00' e '3,5 mil'. Zero é sem mínimo."""
+    if resposta == "qualquer um":
+        return 0
+    valor = 0
+    numero = resposta.removeprefix("r$").removesuffix("reais").strip()
+    if milhares := re.fullmatch(r"(\d+)(?:[.,](\d))? ?mil", numero):
+        valor = int(milhares[1] + (milhares[2] or "0")) * 100
+    elif inteiro := re.fullmatch(r"(\d+|\d{1,3}\.\d{3})(?:,\d\d)?", numero):
+        valor = int(inteiro[1].replace(".", ""))
+    if not 1000 <= valor <= 50000:
+        raise ValueError("Escreva o valor por mês, como 3000, ou toque em uma das opções.")
+    return valor
 
 
 def adicionar(lugares: dict, uf: str, cidades: list[str]) -> None:
