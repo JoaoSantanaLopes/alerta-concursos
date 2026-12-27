@@ -1,113 +1,64 @@
-# Preferências de busca.
+# Regras do programa. As pessoas, com região e área de cada uma, ficam só no banco.
 
-regiao:
-  # Estados em que você aceitaria trabalhar, pelas siglas do IBGE. Use "todos" para o
-  # Brasil inteiro. Cargo nacional com local fora deles, como "Informática (Manaus-AM)",
-  # é descartado.
-  ufs:
-    - MG
+# Áreas que cada pessoa pode escolher, pelo nome.
+areas:
+  ti:
+    # Sempre contam. Casam início de palavra: "comput" pega computação, computador,
+    # computacional. Prefira o radical à palavra inteira, para não perder variações.
+    radicais:
+      - informatic
+      - comput
+      - software
+      - hardware
+      - programad
+      - programac
+      - desenvolvedor
+      - de dados
+      - inteligencia artificial
+      - gestao da informacao
+      - seguranca da informacao
+      - analista de sistema
+      - analise de sistema
+      - desenvolvimento de sistema
+      - cibernetic
+      - devops
+      - internet
+      - web
+      - digital
+      - digitai
 
-  # Concursos de abrangência nacional entram junto?
-  incluir_nacional: true
+    siglas:
+      - ti
+      - tic
+      - ia
 
-  # Municípios de interesse. O que citar cidade fora desta lista é descartado;
-  # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir.
-  # Use "todas" para aceitar qualquer cidade dos estados acima. Estado sem nenhuma
-  # cidade nesta lista vale inteiro.
-  cidades:
-    - Belo Horizonte
-    - Betim
-    - Contagem
-    - Ribeirão das Neves
-    - Santa Luzia
-    - Ibirité
-    - Sabará
-    - Nova Lima
-    - Vespasiano
-    - Pedro Leopoldo
-    - Lagoa Santa
-    - Matozinhos
-    - Esmeraldas
-    - Brumadinho
-    - Caeté
-    - Igarapé
-    - Juatuba
-    - Mateus Leme
-    - São José da Lapa
-    - Confins
-    - Mário Campos
-    - Sarzedo
-    - Raposos
-    - Rio Acima
-    - Nova União
-    - Taquaraçu de Minas
-    - Jaboticatubas
-    - Baldim
-    - Capim Branco
-    - Florestal
-    - Itabirito
-    - Itaguara
-    - Itatiaiuçu
-    - Rio Manso
-    - São Joaquim de Bicas
+    # Contam, menos quando vêm seguidas de outra área: "Técnico em Redes" entra,
+    # "Rede de Proteção" não.
+    ambiguas:
+      - sistema
+      - tecnologia
+      - rede
+      - suporte
+      - infraestrutura
 
-area:
-  # Sempre contam. Casam início de palavra: "comput" pega computação, computador,
-  # computacional. Prefira o radical à palavra inteira, para não perder variações.
-  radicais:
-    - informatic
-    - comput
-    - software
-    - hardware
-    - programad
-    - programac
-    - desenvolvedor
-    - de dados
-    - inteligencia artificial
-    - gestao da informacao
-    - seguranca da informacao
-    - analista de sistema
-    - analise de sistema
-    - desenvolvimento de sistema
-    - cibernetic
-    - devops
-    - internet
-    - web
-    - digital
-    - digitai
+    # Além dos radicais e siglas, o que pode vir depois de uma palavra ambígua:
+    # "Sistemas Operacionais", "Suporte Técnico", "Redes de Comunicação".
+    complementos:
+      - informac
+      - comunicac
+      - operac
+      - inteligent
+      - embarcad
+      - corporativ
+      - tecnic
+      - acesso
+      - locais
 
-  siglas:
-    - ti
-    - tic
-    - ia
-
-  # Contam, menos quando vêm seguidas de outra área: "Técnico em Redes" entra,
-  # "Rede de Proteção" não.
-  ambiguas:
-    - sistema
-    - tecnologia
-    - rede
-    - suporte
-    - infraestrutura
-
-  # Além dos radicais e siglas, o que pode vir depois de uma palavra ambígua:
-  # "Sistemas Operacionais", "Suporte Técnico", "Redes de Comunicação".
-  complementos:
-    - informac
-    - comunicac
-    - operac
-    - inteligent
-    - embarcad
-    - corporativ
-    - tecnic
-    - acesso
-    - locais
-
-  # Trechos apagados antes da busca. O que sobra do cargo ainda vale.
-  exclusoes:
-    - educacao, ciencia e tecnologia
-    - rede sarah
-    - rede hu brasil
+    # Trechos apagados antes da busca. O que sobra do cargo ainda vale.
+    exclusoes:
+      - educacao, ciencia e tecnologia
+      - rede sarah
+      - rede hu brasil
 
 notificacao:
   canal: telegram  # telegram | email

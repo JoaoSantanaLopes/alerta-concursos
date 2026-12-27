@@ -1,4 +1,3 @@
-import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,9 +9,8 @@ from repository import SQLite
 MUNICIPIOS = {"MG": compilar_municipios(["Betim"])}
 
 
-def pessoa(radical):
-    return {"ufs": ["MG"], "cidades": [], "incluir_nacional": True,
-            "area": {"radicais": [radical], "siglas": [], "exclusoes": []}}
+AREAS = {"ti": {"radicais": ["sistema"]}, "saude": {"radicais": ["medic"]}}
+TI, SAUDE = ({"ufs": ["MG"], "cidades": [], "incluir_nacional": True, "area": area} for area in AREAS)
 
 
 def fonte(nome, *itens):
@@ -38,31 +36,78 @@ def fonte(nome, *itens):
 class Busca(unittest.TestCase):
     def setUp(self):
         self.repo = SQLite(":memory:")
+        self.pessoas = {"dono": TI}
         self.addCleanup(self.repo.conn.close)
 
-    def buscar(self, f, radical="sistema", tempo=60):
-        self.erros = []
-        fim = time.monotonic() + tempo
-        return main.buscar_novos(f, [], [pessoa(radical)], MUNICIPIOS, self.repo, fim, self.erros)
+    def rodar(self, *fontes, entrou=None, bloqueou=(), tempo=60):
+        """Uma execução completa. Devolve os links que cada pessoa recebeu e guarda o erro."""
+        def enviar(concursos, destino, _):
+            enviados = [] if destino in bloqueou else concursos
+            recebidos[destino] = [c["Link"] for c in enviados]
+            return enviados
 
-    def test_descartado_so_reabre_se_a_preferencia_mudar(self):
-        f = fonte("A", {"Link": "1", "Cargos": ["Médico"]})
-        self.assertEqual(self.buscar(f), [])
-        self.buscar(f)
-        self.assertEqual(f.abertas, ["1"])
-        self.assertEqual(len(self.buscar(f, "medic")), 1)
+        recebidos, self.erro = {}, ""
+        self.pessoas.update(entrou or {})
+        self.repo.gravar("pessoas", pessoas=self.pessoas)
+        cfg = {"dono": "dono", "areas": AREAS, "notificacao": {}, "banco": {"tipo": "sqlite", "caminho": ""}}
+        with patch.multiple(
+            "main", SQLite=lambda _: self.repo, carregar_estados=lambda: {"MG": {}}, TEMPO_DE_BUSCA=tempo,
+            carregar_municipios=MUNICIPIOS.get, enviar=enviar,
+            scraper_pci=fontes[0], scraper_ache=fontes[1] if len(fontes) > 1 else fonte("vazia", {"Link": "0", "UFs": ["RJ"]}),
+        ):
+            try:
+                main.executar(cfg)
+            except RuntimeError as e:
+                self.erro = str(e)
+        return recebidos
 
-    def test_nao_abre_estado_que_ninguem_pediu_nem_enviado(self):
-        self.repo.gravar("2", concurso="já enviado")
-        f = fonte("A", {"Link": "1", "UFs": ["RJ"]}, {"Link": "2"})
-        self.assertEqual(self.buscar(f), [])
+    def test_cada_pessoa_recebe_o_que_pediu_uma_vez(self):
+        f = fonte("PCI", {"Link": "1"}, {"Link": "2", "Cargos": ["Médico"]}, {"Link": "3", "Cargos": ["Gari"]})
+        self.assertEqual(self.rodar(f, entrou={"ana": SAUDE}), {"dono": ["1"], "ana": ["2"]})
+        self.assertEqual(self.rodar(f), {"dono": [], "ana": []})
+        self.assertEqual(f.abertas, ["1", "2", "3"])
+
+    def test_quem_entra_depois_recebe_os_abertos_e_ninguem_recebe_de_novo(self):
+        f = fonte("PCI", {"Link": "1"})
+        self.assertEqual(self.rodar(f), {"dono": ["1"]})
+        self.assertEqual(self.rodar(f, entrou={"ana": TI}), {"dono": [], "ana": ["1"]})
+        self.assertEqual(self.rodar(f), {"dono": [], "ana": []})
+
+    def test_quem_muda_de_area_recebe_os_abertos_da_nova(self):
+        f = fonte("PCI", {"Link": "1", "Cargos": ["Médico"]})
+        self.assertEqual(self.rodar(f), {"dono": []})
+        self.assertEqual(self.rodar(f, entrou={"dono": SAUDE}), {"dono": ["1"]})
+
+    def test_ninguem_cadastrado_e_erro(self):
+        self.pessoas = {}
+        self.rodar(fonte("PCI"))
+        self.assertIn("ninguém cadastrado", self.erro)
+
+    def test_falha_com_uma_pessoa_nao_afeta_a_outra(self):
+        f = fonte("PCI", {"Link": "1"})
+        self.assertEqual(self.rodar(f, entrou={"ana": TI}, bloqueou=["ana"]), {"dono": ["1"], "ana": []})
+        self.assertEqual(self.rodar(f), {"dono": [], "ana": ["1"]})
+
+    def test_nao_abre_estado_que_ninguem_pediu(self):
+        f = fonte("PCI", {"Link": "1", "UFs": ["RJ"]})
+        self.rodar(f)
         self.assertEqual(f.abertas, [])
 
     def test_pagina_com_erro_e_tentada_de_novo(self):
-        f = fonte("A", {"Link": "1", "falha": True})
-        self.buscar(f)
-        self.buscar(f)
+        f = fonte("PCI", {"Link": "1", "falha": True})
+        self.rodar(f)
+        self.rodar(f)
         self.assertEqual(f.abertas, ["1", "1"])
+
+    def test_repetido_entre_fontes_sai_uma_vez_por_pessoa(self):
+        pci, ache = fonte("PCI", {"Link": "1"}, {"Link": "2"}), fonte("Ache", {"Link": "3"})
+        self.assertEqual(self.rodar(pci, ache), {"dono": ["1", "2"]})
+        self.assertEqual(self.rodar(pci, ache, entrou={"ana": TI}), {"dono": [], "ana": ["1", "2"]})
+
+    def test_repetido_de_execucao_anterior(self):
+        fora = fonte("PCI", {"Link": "0", "UFs": ["RJ"]})
+        self.assertEqual(self.rodar(fora, fonte("Ache", {"Link": "3"})), {"dono": ["3"]})
+        self.assertEqual(self.rodar(fonte("PCI", {"Link": "1"})), {"dono": []})
 
     def test_site_ilegivel_e_erro(self):
         ruins = {
@@ -72,39 +117,30 @@ class Busca(unittest.TestCase):
         }
         for erro, itens in ruins.items():
             with self.subTest(erro):
-                novos = self.buscar(fonte("A", *itens))
-                self.assertIn(erro, self.erros[0])
-                self.assertEqual(len(novos), 6 if "6" in erro else 0)
+                recebidos = self.rodar(fonte("PCI", *itens))
+                self.assertIn(erro, self.erro)
+                self.assertEqual(len(recebidos["dono"]), 6 if "6" in erro else 0)
 
     def test_pagina_fora_do_ar_nao_perde_as_outras(self):
-        f = fonte("A", {"Link": "1"})
+        f = fonte("PCI", {"Link": "1"})
         f.secoes = lambda *_: [("fora",), ("única",)]
-        self.assertEqual(len(self.buscar(f)), 1)
-        self.assertEqual(self.erros, ["A, página fora: página fora do ar"])
+        self.assertEqual(self.rodar(f), {"dono": ["1"]})
+        self.assertEqual(self.erro, "PCI, página fora: página fora do ar")
 
-    def test_sem_tempo_envia_o_que_ja_achou(self):
-        f = fonte("A", {"Link": "1"}, {"Link": "2"})
-        self.assertEqual(self.buscar(f, tempo=-1), [])
-        self.assertIn("2 notícia(s) ficaram", self.erros[0])
+    def test_sem_tempo_deixa_para_a_proxima(self):
+        f = fonte("PCI", {"Link": "1"}, {"Link": "2"})
+        self.assertEqual(self.rodar(f, tempo=-1), {"dono": []})
+        self.assertIn("2 notícia(s) ficaram", self.erro)
+        self.assertEqual(self.rodar(f), {"dono": ["1", "2"]})
 
-    def test_falha_vira_aviso(self):
-        cfg = {"notificacao": {"canal": "telegram"}}
+    def test_falha_vira_aviso_para_o_dono(self):
+        cfg = {"dono": "dono", "notificacao": {"canal": "telegram"}}
         with patch("main.carregar_config", return_value=cfg), patch("notificar._telegram") as telegram, \
                 patch("main.executar", side_effect=OSError("<IBGE>")), self.assertRaises(OSError):
             main.main()
-        self.assertIn("&lt;IBGE&gt;", telegram.call_args[0][0])
-
-    def test_repetido_sai_uma_vez_entre_fontes(self):
-        pci = self.buscar(fonte("PCI", {"Link": "1"}, {"Link": "2"}))
-        ache = self.buscar(fonte("Ache", {"Link": "3"}))
-        unicos = main.tirar_repetidos(pci + ache, MUNICIPIOS, self.repo)
-        self.assertEqual([c["Link"] for c in unicos], ["1", "2"])
-        self.assertTrue(self.repo.ler("3"))
-
-    def test_repetido_de_execucao_anterior(self):
-        [ache] = main.tirar_repetidos(self.buscar(fonte("Ache", {"Link": "3"})), MUNICIPIOS, self.repo)
-        self.repo.gravar(ache["Chave"], concurso="Ache")
-        self.assertEqual(main.tirar_repetidos(self.buscar(fonte("PCI", {"Link": "1"})), MUNICIPIOS, self.repo), [])
+        texto, destino = telegram.call_args[0]
+        self.assertEqual(destino, "dono")
+        self.assertIn("&lt;IBGE&gt;", texto)
 
 
 if __name__ == "__main__":

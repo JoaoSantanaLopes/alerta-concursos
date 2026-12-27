@@ -14,7 +14,7 @@ src/
 ├── rede.py           # Baixa páginas, com novas tentativas
 ├── filtros.py        # Região, área, prazo e concursos repetidos
 ├── localidades.py    # Estados e municípios do IBGE
-├── repository.py     # Histórico (SQLite ou DynamoDB)
+├── repository.py     # Histórico e pessoas (SQLite ou DynamoDB)
 └── notificar.py      # Notificação (Telegram ou Email)
 tests/                # Testes, sem acesso à rede
 ```
@@ -29,7 +29,9 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-* Edite o `config.yaml` com suas preferências (estados, cidades, área de interesse, canal, etc.)
+* Edite o `config.yaml` com as áreas, o canal e o banco
+
+* Cadastre ao menos uma pessoa no banco (veja abaixo)
 
 * Edite o `.env` com suas credenciais (tokens, senhas, chat\_id)
 
@@ -45,25 +47,26 @@ Testes:
 python -m unittest discover -t . -s tests
 ```
 
-## O que configurar no `config.yaml`
+## Pessoas
 
-### Região
+Quem recebe os avisos fica só no banco, no registro `pessoas`, com o chat ID ou e-mail de
+cada um. A busca é uma só, com a soma do que todos pediram; filtro, histórico e envio são
+por pessoa. Para cadastrar no SQLite, rode dentro de `src/`:
 
-```yaml
-regiao:
-  ufs:                     # siglas do IBGE, ou "todos"
-    - MG
-  incluir_nacional: true   # concursos de abrangência nacional
-  cidades:                 # ou "todas", para o estado inteiro
-    - Belo Horizonte
-    - Betim
-    - Contagem
+```python
+from repository import SQLite
+
+SQLite("../output/notificados.db").gravar("pessoas", pessoas={
+    "<chat id>": {"ufs": ["MG"], "cidades": ["Belo Horizonte", "Betim"], "incluir_nacional": True, "area": "ti"},
+})
 ```
 
-Você escolhe quantos estados quiser: um, vários (`ufs: [MG, SP]`) ou o país todo
-(`ufs: todos`). São os
-estados em que você aceitaria trabalhar: um cargo com local fora deles, como
-"Informática (Manaus-AM)", é descartado mesmo em concurso nacional.
+* `ufs`: estados em que a pessoa aceitaria trabalhar. Um cargo com local fora deles, como
+"Informática (Manaus-AM)", é descartado mesmo em concurso nacional
+
+* `cidades`: vazia vale o estado inteiro
+
+* `area`: o nome de uma das áreas do `config.yaml`
 
 A região é resolvida contra a lista oficial de municípios dos estados escolhidos
 (API do IBGE), procurando nomes de cidade no título do concurso, no texto da
@@ -75,32 +78,35 @@ notícia e nos cargos:
 
 * **não cita cidade nenhuma** → vai para o grupo "revisar", em vez de sumir
 
-Com `cidades: todas`, qualquer município dos estados escolhidos conta como sendo
-da sua região. As cidades limitam só o estado delas: com `ufs: [MG, RJ]` e apenas
+Com `cidades` vazia, qualquer município dos estados escolhidos conta como sendo da
+região. As cidades limitam só o estado delas: com `ufs` MG e RJ e apenas
 cidades mineiras na lista, o RJ entra inteiro.
 
 Nomes de cidade só valem quando aparecem com maiúscula. É o que separa o
 município `Datas` da palavra `datas` de um edital, sem precisar de lista de
 exceções.
 
-### Área de interesse
+## O que configurar no `config.yaml`
+
+### Áreas
 
 Use `radicais` (casam início de palavra) em vez de frases inteiras, pois isso evita
 perder variações como "Analista de Sistema" no singular. Exemplo para enfermagem:
 
 ```yaml
-area:
-  radicais:
-    - enferm          # enfermeiro, enfermagem, enfermaria
-    - obstetr
-  siglas:             # casam como palavra inteira
-    - ux
-  ambiguas:           # contam, menos quando seguidas de outra área
-    - saude           # "Agente de Saúde" entra, "Saúde Animal" não
-  complementos:       # o que pode vir depois de uma palavra ambígua
-    - famil           # "Saúde da Família" entra
-  exclusoes:          # trechos ignorados, em último caso
-    - enfermidade
+areas:
+  enfermagem:
+    radicais:
+      - enferm          # enfermeiro, enfermagem, enfermaria
+      - obstetr
+    siglas:             # casam como palavra inteira
+      - ux
+    ambiguas:           # contam, menos quando seguidas de outra área
+      - saude           # "Agente de Saúde" entra, "Saúde Animal" não
+    complementos:       # o que pode vir depois de uma palavra ambígua
+      - famil           # "Saúde da Família" entra
+    exclusoes:          # trechos ignorados, em último caso
+      - enfermidade
 ```
 
 Prefira `ambiguas` a `exclusoes`: em vez de listar cada caso errado, a regra vale
@@ -157,13 +163,14 @@ banco:
 2. Descarta pelo título quem está encerrado ou cita cidade fora da região
 3. Compara com o histórico para abrir só as páginas novas
 4. Abre cada notícia e pega cargos, prazo e texto
-5. Mantém quem tem vaga na área e não está fora da região
+5. Para cada pessoa, mantém o que tem vaga na área dela e não está fora da região
 6. Ignora o que já foi avisado por outra fonte (mesmo órgão e mesmo prazo)
 7. Mostra o salário do cargo quando a notícia informa; senão, a faixa do edital
 8. Marca com 🔄 o que é retificação, prorrogação ou reabertura
-9. Envia em dois grupos: "na sua região" e "revisar" (região não confirmada)
-10. Guarda os enviados e os descartados. Um descartado é reavaliado depois de 7 dias
-   ou quando as preferências mudam
+9. Envia a cada pessoa, juntando os concursos em dois grupos: "na sua região" e "revisar"
+   (região não confirmada)
+10. Guarda o que leu e quem recebeu. O que alguém ainda não recebeu é reavaliado depois de
+   7 dias, ou quando alguém entra ou muda as preferências
 
 Se uma fonte falhar ou mudar de formato, o que foi achado ainda é enviado, você recebe
 um aviso no mesmo canal e a execução termina com erro.

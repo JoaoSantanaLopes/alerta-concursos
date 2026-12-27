@@ -1,4 +1,4 @@
-"""Histórico dos concursos enviados e descartados, identificados pelo link."""
+"""Banco: as notícias já lidas, pelo link e com quem já recebeu cada uma, e as pessoas."""
 import json
 import os
 import sqlite3
@@ -11,9 +11,9 @@ class SQLite:
         self.conn = sqlite3.connect(caminho, isolation_level=None)
         self.conn.execute("CREATE TABLE IF NOT EXISTS historico (link TEXT PRIMARY KEY, registro TEXT)")
 
-    def ler(self, link: str) -> dict | None:
+    def ler(self, link: str) -> dict:
         linha = self.conn.execute("SELECT registro FROM historico WHERE link = ?", (link,)).fetchone()
-        return json.loads(linha[0]) if linha else None
+        return json.loads(linha[0]) if linha else {}
 
     def gravar(self, link: str, **registro) -> None:
         self.conn.execute("REPLACE INTO historico VALUES (?, ?)", (link, json.dumps(registro)))
@@ -26,19 +26,18 @@ class Dynamo:
         import boto3
         self.tabela = boto3.resource("dynamodb", region_name=regiao).Table(tabela)
 
-    def ler(self, link: str) -> dict | None:
-        return self.tabela.get_item(Key={"link": link}).get("Item")
+    def ler(self, link: str) -> dict:
+        return self.tabela.get_item(Key={"link": link}).get("Item", {})
 
     def gravar(self, link: str, **registro) -> None:
         self.tabela.put_item(Item={"link": link, **registro})
 
 
-def ja_visto(registro: dict | None, filtro: str) -> bool:
+def lido_ha_pouco(registro: dict, filtro: str) -> bool:
     """
-    Enviado vale para sempre. Descartado vale por 7 dias, porque retificações podem
-    incluir cargos, e só enquanto as preferências ('filtro') não mudarem.
+    A leitura vale por 7 dias, porque retificações podem incluir cargos, e só enquanto
+    as pessoas e as preferências delas ('filtro') não mudarem.
     """
-    if not registro or "descartado_em" not in registro:
-        return bool(registro)
-    idade = datetime.now(timezone.utc) - datetime.fromisoformat(registro["descartado_em"])
-    return registro["filtro"] == filtro and idade < timedelta(days=7)
+    if registro.get("filtro") != filtro or "lido_em" not in registro:
+        return False
+    return datetime.now(timezone.utc) - datetime.fromisoformat(registro["lido_em"]) < timedelta(days=7)

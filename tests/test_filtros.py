@@ -9,7 +9,7 @@ from filtros import (
 )
 from localidades import compilar_municipios
 
-TI = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))["area"]
+TI = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))["areas"]["ti"]
 MUNICIPIOS = {
     "MG": compilar_municipios(["Belo Horizonte", "Betim", "Uberaba", "Florestal", "Datas", "João Pinheiro"]),
     "RJ": compilar_municipios(["Rio de Janeiro", "Niterói"]),
