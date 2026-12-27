@@ -1,87 +1,39 @@
-"""
-Estados e municípios do IBGE.
-Usado para identificar a região de um concurso a partir de um conjunto fechado
-de nomes oficiais, em vez de uma lista de órgãos mantida à mão.
-"""
+"""Estados e municípios do IBGE, usados para identificar a região de um concurso."""
 import re
 import unicodedata
-from dataclasses import dataclass
 import requests
 
 
 URL_ESTADOS = "https://servicodados.ibge.gov.br/api/v1/localidades/estados"
-URL_MUNICIPIOS = "https://servicodados.ibge.gov.br/api/v1/localidades/estados/{uf}/municipios"
 
 
-@dataclass(frozen=True)
-class Estado:
-    sigla: str
-    nome: str                                   # "Minas Gerais"
-    regiao: str                                 # "Sudeste"
+def carregar_estados() -> dict[str, dict]:
+    return {e["sigla"]: e for e in requests.get(URL_ESTADOS, timeout=30).json()}
+
+
+def carregar_municipios(uf: str) -> re.Pattern:
+    resposta = requests.get(f"{URL_ESTADOS}/{uf}/municipios", timeout=30)
+    return compilar_municipios(m["nome"] for m in resposta.json())
+
+
+def compilar_municipios(nomes) -> re.Pattern:
+    """Nomes mais longos primeiro, para 'Carmo da Mata' não casar só um pedaço."""
+    nomes = "|".join(sorted(map(normalizar, nomes), key=len, reverse=True))
+    # "Prefeitura de Florestal" é cidade; "Engenharia Florestal" não.
+    nomes = nomes.replace("florestal", "(?<=de )florestal")
+    return re.compile(rf"\b({nomes})\b", re.IGNORECASE)
 
 
 def preparar(texto: str) -> str:
     """Sem acento, hífen como espaço, preservando a caixa."""
-    sem_acento = "".join(
-        c for c in unicodedata.normalize("NFD", texto)
-        if unicodedata.category(c) != "Mn"
-    )
-    return re.sub(r"\s+", " ", sem_acento.replace("-", " ")).strip()
+    letras = unicodedata.normalize("NFD", texto.replace("-", " "))
+    return " ".join("".join(c for c in letras if unicodedata.category(c) != "Mn").split())
 
 
 def normalizar(texto: str) -> str:
-    """Minúsculas, sem acento, hífen como espaço."""
     return preparar(texto).lower()
 
 
-def slug_regiao(nome: str) -> str:
-    """'Centro-Oeste' vira 'centrooeste', que é como o PCI monta a URL."""
-    return re.sub(r"[^a-z]", "", normalizar(nome))
-
-
-def carregar_estados(siglas: list[str]) -> list[Estado]:
-    """Estados do IBGE. Lista vazia devolve todos."""
-    resp = requests.get(URL_ESTADOS, timeout=30)
-    resp.raise_for_status()
-    estados = {
-        e["sigla"]: Estado(e["sigla"], e["nome"], e["regiao"]["nome"])
-        for e in resp.json()
-    }
-
-    if not siglas:
-        return sorted(estados.values(), key=lambda e: e.sigla)
-
-    desconhecidas = [s for s in siglas if s not in estados]
-    if desconhecidas:
-        raise ValueError(
-            f"UF desconhecida em regiao.ufs: {', '.join(desconhecidas)}. "
-            f"Use as siglas oficiais: {', '.join(sorted(estados))}"
-        )
-    return [estados[s] for s in siglas]
-
-
-def carregar_municipios(uf: str) -> set[str]:
-    """Nomes normalizados dos municípios da UF."""
-    resp = requests.get(URL_MUNICIPIOS.format(uf=uf), timeout=30)
-    resp.raise_for_status()
-    return {normalizar(m["nome"]) for m in resp.json()}
-
-
-def compilar_busca(municipios: set[str]) -> re.Pattern:
-    """Padrão único com todos os municípios, do nome mais longo para o mais curto."""
-    ordenados = sorted(municipios, key=len, reverse=True)
-    return re.compile(
-        r"\b(" + "|".join(re.escape(m) for m in ordenados) + r")\b", re.IGNORECASE
-    )
-
-
-def encontrar(texto: str, padrao: re.Pattern) -> set[str]:
-    """
-    Municípios citados no texto. Casamento todo em minúsculas é descartado:
-    'Datas' é município, 'datas' é palavra de edital.
-    """
-    return {
-        m.group(0).lower()
-        for m in padrao.finditer(preparar(texto))
-        if not m.group(0).islower()
-    }
+def encontrar(texto: str, municipios: re.Pattern) -> set[str]:
+    """Só com maiúscula: 'Datas' é município, 'datas' é palavra de edital."""
+    return {m.lower() for m in municipios.findall(preparar(texto)) if not m.islower()}

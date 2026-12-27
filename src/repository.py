@@ -1,136 +1,44 @@
-"""
-Camada de persistência.
-Recebe preferências e credenciais via Config.
-"""
+"""Histórico dos concursos enviados e descartados, identificados pelo link."""
+import json
 import os
 import sqlite3
-from abc import ABC, abstractmethod
-from datetime import datetime, timezone
-from config import BancoConfig, DynamoConfig, PostgresCredentials
+from datetime import datetime, timedelta, timezone
 
 
-class Repository(ABC):
-    @abstractmethod
-    def ja_notificado(self, link: str) -> bool:
-        pass
-
-    @abstractmethod
-    def salvar(self, link: str, concurso: str) -> None:
-        pass
-
-    @abstractmethod
-    def fechar(self) -> None:
-        pass
-
-
-class SQLiteRepository(Repository):
+class SQLite:
     def __init__(self, caminho: str):
         os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
+        self.conn = sqlite3.connect(caminho, isolation_level=None)
+        self.conn.execute("CREATE TABLE IF NOT EXISTS historico (link TEXT PRIMARY KEY, registro TEXT)")
 
-        self.conn = sqlite3.connect(caminho)
-        self.conn.execute("""
-            CREATE TABLE IF NOT EXISTS notificados (
-                link TEXT PRIMARY KEY,
-                concurso TEXT,
-                notificado_em DATETIME DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        self.conn.commit()
+    def ler(self, link: str) -> dict | None:
+        linha = self.conn.execute("SELECT registro FROM historico WHERE link = ?", (link,)).fetchone()
+        return json.loads(linha[0]) if linha else None
 
-    def ja_notificado(self, link):
-        resultado = self.conn.execute(
-            "SELECT 1 FROM notificados WHERE link = ?", (link,)
-        ).fetchone()
-        return resultado is not None
-
-    def salvar(self, link, concurso):
-        self.conn.execute(
-            "INSERT OR IGNORE INTO notificados (link, concurso) VALUES (?, ?)",
-            (link, concurso),
-        )
-        self.conn.commit()
-
-    def fechar(self):
-        self.conn.close()
+    def gravar(self, link: str, **registro) -> None:
+        self.conn.execute("REPLACE INTO historico VALUES (?, ?)", (link, json.dumps(registro)))
 
 
-class PostgresRepository(Repository):
-    def __init__(self, creds: PostgresCredentials):
-        import psycopg2
-        self.conn = psycopg2.connect(
-            host=creds.host,
-            database=creds.database,
-            user=creds.user,
-            password=creds.password,
-            port=creds.port,
-        )
-        cur = self.conn.cursor()
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS notificados (
-                link TEXT PRIMARY KEY,
-                concurso TEXT,
-                notificado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        self.conn.commit()
-        cur.close()
-
-    def ja_notificado(self, link):
-        cur = self.conn.cursor()
-        cur.execute("SELECT 1 FROM notificados WHERE link = %s", (link,))
-        resultado = cur.fetchone()
-        cur.close()
-        return resultado is not None
-
-    def salvar(self, link, concurso):
-        cur = self.conn.cursor()
-        cur.execute(
-            "INSERT INTO notificados (link, concurso) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-            (link, concurso),
-        )
-        self.conn.commit()
-        cur.close()
-
-    def fechar(self):
-        self.conn.close()
-
-
-class DynamoRepository(Repository):
+class Dynamo:
     """A tabela deve existir, com 'link' (String) como chave de partição."""
 
-    def __init__(self, cfg: DynamoConfig):
+    def __init__(self, tabela: str, regiao: str | None = None):
         import boto3
-        self.tabela = boto3.resource("dynamodb", region_name=cfg.regiao).Table(cfg.tabela)
+        self.tabela = boto3.resource("dynamodb", region_name=regiao).Table(tabela)
 
-    def ja_notificado(self, link):
-        resposta = self.tabela.get_item(Key={"link": link})
-        return "Item" in resposta
+    def ler(self, link: str) -> dict | None:
+        return self.tabela.get_item(Key={"link": link}).get("Item")
 
-    def salvar(self, link, concurso):
-        self.tabela.put_item(Item={
-            "link": link,
-            "concurso": concurso,
-            "notificado_em": datetime.now(timezone.utc).isoformat(),
-        })
-
-    def fechar(self):
-        pass
+    def gravar(self, link: str, **registro) -> None:
+        self.tabela.put_item(Item={"link": link, **registro})
 
 
-def criar_repositorio(cfg: BancoConfig) -> Repository:
-    if cfg.tipo == "sqlite":
-        return SQLiteRepository(cfg.caminho)
-    if cfg.tipo == "postgres":
-        return PostgresRepository(cfg.postgres)
-    if cfg.tipo == "dynamo":
-        return DynamoRepository(cfg.dynamo)
-    raise ValueError(f"banco.tipo '{cfg.tipo}' não suportado")
-
-
-def filtrar_novos(concursos: list[dict], repositorio: Repository) -> list[dict]:
-    return [c for c in concursos if not repositorio.ja_notificado(c["Link"])]
-
-
-def salvar_notificados(concursos: list[dict], repositorio: Repository) -> None:
-    for concurso in concursos:
-        repositorio.salvar(concurso["Link"], concurso["Concurso"])
+def ja_visto(registro: dict | None, filtro: str) -> bool:
+    """
+    Enviado vale para sempre. Descartado vale por 7 dias, porque retificações podem
+    incluir cargos, e só enquanto as preferências ('filtro') não mudarem.
+    """
+    if not registro or "descartado_em" not in registro:
+        return bool(registro)
+    idade = datetime.now(timezone.utc) - datetime.fromisoformat(registro["descartado_em"])
+    return registro["filtro"] == filtro and idade < timedelta(days=7)

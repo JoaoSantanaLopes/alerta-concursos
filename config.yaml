@@ -10,7 +10,8 @@ regiao:
 
   # Municípios de interesse. O que citar cidade fora desta lista é descartado;
   # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir.
-  # Use "todas" para aceitar qualquer cidade dos estados acima.
+  # Use "todas" para aceitar qualquer cidade dos estados acima. Estado sem nenhuma
+  # cidade nesta lista vale inteiro.
   cidades:
     - Belo Horizonte
     - Betim
@@ -102,6 +103,11 @@ area:
     - rede de saude
     - rede municipal
     - rede de ensino
+    - rede publica
+    - rede sarah
+    - rede hu brasil
+    - educacao, ciencia e tecnologia
+    - ciencias exatas e tecnologicas
 
 notificacao:
   canal: telegram  # telegram | email
@@ -111,7 +117,7 @@ notificacao:
     smtp_port: 587
 
 banco:
-  tipo: dynamo              # sqlite | postgres | dynamo
+  tipo: dynamo              # sqlite | dynamo
 
   caminho: output/notificados.db   # usado só quando tipo=sqlite
 
@@ -120,39 +126,3 @@ banco:
   dynamo:
     tabela: alerta-concursos-notificados
     regiao: sa-east-1
-
-analise_ia:
-  habilitado: false
-  tipo: ollama                      # gemini | ollama
-
-  # Modelo escolhido.
-  # Para gemini: gemini-2.5-flash, gemini-2.5-pro, etc.
-  # Para ollama: gemma3, llama3.1, qwen2.5, etc. (precisa estar puxado via `ollama pull`)
-  modelo: llama3.1
-
-  # Usados apenas quando tipo=ollama
-  host: http://localhost:11434
-  max_chars: 8000
-
-  # Prompt enviado ao modelo junto com o texto da notícia do concurso.
-  # IMPORTANTE:
-  # - NÃO peça markdown na resposta (a notificação envia como texto puro)
-  # - Mantenha o limite de ~500 palavras (mensagens longas são truncadas)
-  prompt: |
-    Analise esta notícia de concurso público e extraia APENAS informações
-    sobre cargos da área de Tecnologia da Informação.
-
-    Responda no formato abaixo, sem formatação markdown, sem negrito, sem asteriscos:
-
-    Cargo: (nome)
-    Vagas: (imediatas + cadastro reserva)
-    Salário: (valor)
-    Requisitos: (formação e experiência em uma linha)
-    Data da prova: (data ou "não informada")
-    Regime: (CLT/estatutário/temporário)
-    Carga horária: (horas semanais)
-
-    Se a notícia não trouxer alguma informação, escreva "não informada".
-    Se não houver cargos de TI, responda apenas: "Sem cargos de TI neste concurso."
-
-    Seja breve. Máximo 500 palavras.

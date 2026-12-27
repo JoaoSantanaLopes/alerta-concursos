@@ -1,115 +1,100 @@
-import sys
-from config import Config
-from localidades import (
-    Estado,
-    carregar_estados,
-    carregar_municipios,
-    compilar_busca,
-    normalizar,
-    slug_regiao,
-)
-from scraper_pci import (
-    URL_NACIONAL,
-    URL_REGIAO,
-    buscar_concursos,
-    compilar_area,
-    filtrar_por_data,
-    filtrar_relevantes,
-    pre_filtrar_regiao,
-    verificar_coleta,
-)
-from repository import criar_repositorio, filtrar_novos, salvar_notificados
-from notificar import criar_notificador
+import hashlib
+import time
+from datetime import datetime, timezone
+import scraper_ache
+import scraper_pci
+from config import carregar_config, conferir_cidades
+from filtros import FORA, ainda_aberto, avaliar, chave, resolver_regiao
+from localidades import carregar_estados, carregar_municipios
+from notificar import enviar
+from repository import Dynamo, SQLite, ja_visto
 
 
-def montar_fontes(estados: list[Estado], incluir_nacional: bool) -> list[tuple[str, list[str]]]:
-    """Uma requisição por página regional, com todas as seções que interessam nela."""
-    por_regiao = {}
-    for estado in estados:
-        por_regiao.setdefault(estado.regiao, []).append(estado.sigla)
+def buscar_novos(fonte, estados: list[dict], pessoas: list[dict], municipios: dict, repo) -> list[dict]:
+    """Concursos da fonte que interessam a alguém e ainda não foram enviados."""
+    listados = fonte.listar(estados, any(p["incluir_nacional"] for p in pessoas))
+    if not listados:
+        raise RuntimeError("listagem vazia: o site provavelmente mudou")
 
-    fontes = [
-        (URL_REGIAO.format(regiao=slug_regiao(regiao)), siglas + [slug_regiao(regiao).upper()])
-        for regiao, siglas in por_regiao.items()
+    filtro = hashlib.md5(str(pessoas).encode()).hexdigest()
+    candidatos = [
+        c for c in listados
+        if ainda_aberto(c)
+        and any(resolver_regiao(c, c["Concurso"], p, municipios) != FORA for p in pessoas)
+        and not ja_visto(repo.ler(c["Link"]), filtro)
     ]
-    if incluir_nacional:
-        fontes.append((URL_NACIONAL, ["NACIONAL"]))
-    return fontes
+    print(f"{fonte.NOME}: abrindo {len(candidatos)} de {len(listados)} notícia(s)...")
+
+    novos, lidos = [], 0
+    for concurso in candidatos:
+        time.sleep(0.3)
+        try:
+            concurso = fonte.detalhar(concurso)
+        except Exception as e:
+            print(f"  ⚠️ Erro ao abrir {concurso['Link']}: {e}")
+            continue
+        if not concurso["Cargos"]:
+            continue
+        lidos += 1
+        avaliado = avaliar(concurso, pessoas, municipios) if ainda_aberto(concurso) else None
+        if avaliado:
+            novos.append(avaliado)
+        else:
+            agora = datetime.now(timezone.utc).isoformat()
+            repo.gravar(concurso["Link"], concurso=concurso["Concurso"], descartado_em=agora, filtro=filtro)
+
+    if len(candidatos) >= 5 and not lidos:
+        raise RuntimeError("nenhuma notícia pôde ser lida: o site mudou ou está bloqueando")
+    return novos
+
+
+def tirar_repetidos(novos: list[dict], municipios: dict, repo) -> list[dict]:
+    """Só compara entre fontes: na mesma fonte, dois links são dois concursos."""
+    unicos, fontes = [], {}
+    for concurso in novos:
+        id_ = concurso["Chave"] = chave(concurso, municipios)
+        fonte = id_ and (fontes.get(id_) or (repo.ler(id_) or {}).get("concurso"))
+        if not fonte or fonte == concurso["Fonte"]:
+            fontes[id_] = concurso["Fonte"]
+            unicos.append(concurso)
+        else:
+            repo.gravar(concurso["Link"], concurso=concurso["Concurso"])
+    return unicos
 
 
 def main(event=None, context=None):
-    cfg = Config.load()
+    estados = carregar_estados()
+    cfg = carregar_config(list(estados))
+    pessoas = cfg["pessoas"]
 
-    print("Carregando estados e municípios...")
-    estados = carregar_estados(cfg.regiao.ufs)
-    municipios = set()
-    for estado in estados:
-        municipios |= carregar_municipios(estado.sigla)
+    # Soma o que todos pediram, para buscar cada estado uma vez só.
+    ufs = sorted({uf for p in pessoas for uf in p["ufs"]})
+    municipios = {uf: carregar_municipios(uf) for uf in ufs}
+    conferir_cidades(pessoas, municipios)
 
-    padrao_municipios = compilar_busca(municipios)
-    cidades_regiao = {normalizar(c) for c in cfg.regiao.cidades} or municipios
-    area = compilar_area(cfg.area.radicais, cfg.area.siglas)
+    banco = cfg["banco"]
+    repo = Dynamo(**banco["dynamo"]) if banco["tipo"] == "dynamo" else SQLite(banco["caminho"])
 
-    print(f"Buscando concursos em {len(estados)} estado(s)...")
-    fontes = montar_fontes(estados, cfg.regiao.incluir_nacional)
-    concursos = [c for url, secoes in fontes for c in buscar_concursos(url, secoes)]
-    verificar_coleta(concursos, fontes)
+    novos, erros = [], []
+    for fonte in (scraper_pci, scraper_ache):
+        try:
+            novos += buscar_novos(fonte, [estados[uf] for uf in ufs], pessoas, municipios, repo)
+        except Exception as e:
+            # Uma fonte fora do ar não impede o aviso da outra.
+            erros.append(f"{fonte.NOME}: {e}")
 
-    print("Filtrando por data...")
-    concursos = filtrar_por_data(concursos)
+    novos = tirar_repetidos(novos, municipios, repo)
+    enviados = enviar(novos, cfg["notificacao"]) if novos else []
+    for concurso in enviados:
+        agora = datetime.now(timezone.utc).isoformat()
+        repo.gravar(concurso["Link"], concurso=concurso["Concurso"], notificado_em=agora)
+        if concurso["Chave"]:
+            repo.gravar(concurso["Chave"], concurso=concurso["Fonte"], notificado_em=agora)
+    print(f"{len(enviados)} de {len(novos)} concurso(s) enviados.")
 
-    print("Pré-filtrando região...")
-    concursos = pre_filtrar_regiao(concursos, padrao_municipios, cidades_regiao)
-
-    if not concursos:
-        print("Nenhum concurso na região.")
-        return
-
-    print("Verificando novos...")
-    repo = criar_repositorio(cfg.banco)
-    try:
-        concursos = filtrar_novos(concursos, repo)
-        if not concursos:
-            print("Nenhum concurso novo.")
-            return
-
-        print(f"Verificando {len(concursos)} concurso(s) por área e região...")
-        novos = filtrar_relevantes(
-            concursos, padrao_municipios, cidades_regiao, area, cfg.area.exclusoes
-        )
-
-        if not novos:
-            print("Nenhum concurso novo na área de interesse.")
-            return
-
-        if cfg.analise_ia.habilitado:
-            from analisador import criar_analisador
-            print("Analisando com IA...")
-            analisador = criar_analisador(cfg.analise_ia)
-            try:
-                for concurso in novos:
-                    concurso["Análise IA"] = analisador.analisar(concurso["Corpo"])
-            finally:
-                analisador.fechar()
-
-        print(f"Enviando {len(novos)} concurso(s)...")
-        notificador = criar_notificador(cfg.notificacao)
-        enviados = notificador.enviar(novos)
-
-        if enviados:
-            salvar_notificados(enviados, repo)
-            print(f"{len(enviados)} de {len(novos)} concurso(s) notificados com sucesso.")
-        else:
-            print("Nenhum concurso foi notificado com sucesso.")
-    finally:
-        repo.fechar()
-
-    print("Pronto.")
+    if erros:
+        raise RuntimeError("; ".join(erros))
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as e:
-        print(f"Erro: {e}")
-        sys.exit(1)
+    main()

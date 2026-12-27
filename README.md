@@ -1,20 +1,20 @@
 # alerta-concursos
 
-Scraper do PCI Concursos que busca concursos por estado, filtra por região e área de interesse, e notifica via Telegram ou Email.
-
-Opcionalmente, analisa a notícia do concurso com IA (Gemini ou Ollama local) e inclui um resumo na notificação.
+Busca concursos no PCI Concursos e no Ache Concursos, filtra por região e área de interesse, e notifica via Telegram ou Email.
 
 ## Estrutura
 
 ```
 src/
 ├── main.py           # Orquestra tudo
-├── config.py         # Carrega config.yaml e .env
-├── scraper_pci.py    # Scraping do PCI Concursos
-├── localidades.py    # Estados e municípios do IBGE, usados para resolver a região
-├── repository.py     # Banco de dados (SQLite ou PostgreSQL)
-├── notificar.py      # Notificação (Telegram ou Email)
-└── analisador.py     # Análise por IA (Gemini ou Ollama)
+├── config.py         # Lê e confere config.yaml e .env
+├── scraper_pci.py    # Fonte: PCI Concursos
+├── scraper_ache.py   # Fonte: Ache Concursos (RSS por estado)
+├── filtros.py        # Região, área, prazo e concursos repetidos
+├── localidades.py    # Estados e municípios do IBGE
+├── repository.py     # Histórico (SQLite ou DynamoDB)
+└── notificar.py      # Notificação (Telegram ou Email)
+tests/                # Testes, sem acesso à rede
 ```
 
 ## Setup
@@ -37,6 +37,12 @@ cp .env.example .env
 python src/main.py
 ```
 
+Testes:
+
+```bash
+python -m unittest discover -t . -s tests
+```
+
 ## O que configurar no `config.yaml`
 
 ### Região
@@ -53,8 +59,7 @@ regiao:
 ```
 
 Você escolhe quantos estados quiser: um, vários (`ufs: [MG, SP]`) ou o país todo
-(`ufs: todos`). Estados da mesma região custam uma requisição só, porque o PCI
-publica uma página por região.
+(`ufs: todos`). Só são consultadas as páginas e os feeds dos estados pedidos.
 
 A região é resolvida contra a lista oficial de municípios dos estados escolhidos
 (API do IBGE), procurando nomes de cidade no título do concurso, no texto da
@@ -67,7 +72,8 @@ notícia e nos cargos:
 * **não cita cidade nenhuma** → vai para o grupo "revisar", em vez de sumir
 
 Com `cidades: todas`, qualquer município dos estados escolhidos conta como sendo
-da sua região.
+da sua região. As cidades limitam só o estado delas: com `ufs: [MG, RJ]` e apenas
+cidades mineiras na lista, o RJ entra inteiro.
 
 Nomes de cidade só valem quando aparecem com maiúscula. É o que separa o
 município `Datas` da palavra `datas` de um edital, sem precisar de lista de
@@ -108,28 +114,13 @@ notificacao:
 
 ```yaml
 banco:
-  tipo: sqlite             # sqlite | postgres
+  tipo: sqlite             # sqlite | dynamo
   caminho: output/notificados.db   # usado apenas se tipo=sqlite
+
+  dynamo:                  # usado apenas se tipo=dynamo
+    tabela: alerta-concursos-notificados   # chave de partição: link (String)
+    regiao: sa-east-1
 ```
-
-### Análise por IA (opcional)
-
-```yaml
-analise_ia:
-  habilitado: false
-  tipo: gemini             # gemini | ollama
-  modelo: gemini-2.5-flash
-
-  # Usados apenas quando tipo=ollama
-  host: http://localhost:11434
-  max_chars: 8000
-
-  prompt: |
-    Analise esta notícia...
-```
-
-A análise usa o **texto da notícia** do concurso, que já traz lista de cargos,
-salários e prazos.
 
 ## O que configurar no `.env`
 
@@ -148,49 +139,19 @@ salários e prazos.
 | `SMTP_PASSWORD` | Senha de app do email (no Gmail, gere em [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)) |
 | `EMAIL_TO`      | Email destinatário                                                                                                       |
 
-### PostgreSQL (se `banco.tipo: postgres`)
-
-| Variável      | Padrão | O que colocar |
-| ------------- | ------ | ------------- |
-| `DB_HOST`     | -      | Host do banco |
-| `DB_NAME`     | -      | Nome do banco |
-| `DB_USER`     | -      | Usuário       |
-| `DB_PASSWORD` | -      | Senha         |
-| `DB_PORT`     | `5432` | Porta         |
-
-### Gemini (se `analise_ia.tipo: gemini`)
-
-| Variável         | O que colocar                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------- |
-| `GEMINI_API_KEY` | Chave da API do Gemini (grátis em [aistudio.google.com](https://aistudio.google.com)) |
-
-### Ollama (se `analise_ia.tipo: ollama`)
-
-Não precisa de nada no `.env`. Mas você precisa instalar o Ollama e baixar o modelo:
-
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull gemma3        # ou llama3.1, qwen2.5, etc.
-```
-
-O serviço sobe automaticamente via systemd. Para conferir:
-
-```bash
-systemctl status ollama
-ollama list
-```
-
 ## Como funciona
 
-1. Busca os concursos dos estados escolhidos e da seção nacional no PCI Concursos
-2. Remove concursos com inscrição encerrada, cancelada ou suspensa
-3. Descarta pelo título quem cita cidade fora da região
-4. Compara com o banco pra pegar só os novos (antes de baixar qualquer página)
-5. Visita cada link restante e, numa requisição só, pega os cargos e o texto da notícia
-6. Mantém quem tem vaga na área e não está fora da região
-7. Se `analise_ia.habilitado: true`, analisa a notícia com a IA configurada
-8. Envia em dois grupos: "na sua região" e "revisar" (região não confirmada)
-9. Salva os links notificados no banco (apenas os enviados com sucesso)
+1. Soma os estados pedidos e lista os concursos deles e os nacionais em cada fonte
+2. Descarta pelo título quem está encerrado ou cita cidade fora da região
+3. Compara com o histórico para abrir só as páginas novas
+4. Abre cada notícia e pega cargos, prazo e texto
+5. Mantém quem tem vaga na área e não está fora da região
+6. Ignora o que já foi avisado por outra fonte (mesmo órgão e mesmo prazo)
+7. Envia em dois grupos: "na sua região" e "revisar" (região não confirmada)
+8. Guarda os enviados e os descartados. Um descartado é reavaliado depois de 7 dias
+   ou quando as preferências mudam
+
+Se uma fonte falhar, a outra ainda é enviada e a execução termina com erro.
 
 ## Agendar execução (cron)
 
