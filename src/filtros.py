@@ -53,7 +53,7 @@ def cargos_da_area(cargos: list[str], area: dict) -> list[str]:
     """
     def juntar(lista, fim=""):
         # Lista vazia não casa com nada, em vez de casar com tudo.
-        return "|".join(normalizar(item) + fim for item in area.get(lista) or []) or "(?!)"
+        return "|".join(re.escape(normalizar(item)) + fim for item in area.get(lista) or []) or "(?!)"
 
     certas = juntar("radicais") + "|" + juntar("siglas", r"\b")
     # O complemento vem ligado por "de" ou "para", ou é um adjetivo: "sistemas elétricos".
@@ -87,17 +87,18 @@ def descrever_salario(concurso: dict, cargos: list[str]) -> str:
     return f"{faixa[1]} a {maximo} (faixa do edital)" if faixa else f"até {maximo} (maior do edital)"
 
 
-def avaliar(concurso: dict, pessoas: list[dict], municipios: dict) -> dict | None:
-    """O concurso com 'Cargos Encontrados' e 'Região', ou None se não interessa a ninguém."""
+def avaliar(concurso: dict, pessoa: dict, municipios: dict) -> dict | None:
+    """O concurso com 'Cargos Encontrados' e 'Região', ou None se não interessa à pessoa."""
+    cargos = [c for c in cargos_da_area(concurso["Cargos"], pessoa["area"])
+              if aceita_local(c, pessoa["ufs"])]
+    if not cargos:
+        return None
     texto = " | ".join([concurso["Concurso"], concurso["Corpo"], *concurso["Cargos"]])
-    for pessoa in pessoas:
-        cargos = [c for c in cargos_da_area(concurso["Cargos"], pessoa["area"])
-                  if aceita_local(c, pessoa["ufs"])]
-        regiao = resolver_regiao(concurso, texto, pessoa, municipios)
-        if cargos and regiao != FORA:
-            return {**concurso, "Cargos Encontrados": " | ".join(cargos), "Região": regiao,
-                    "Salário": descrever_salario(concurso, cargos)}
-    return None
+    regiao = resolver_regiao(concurso, texto, pessoa, municipios)
+    if regiao == FORA:
+        return None
+    return {**concurso, "Cargos Encontrados": " | ".join(cargos), "Região": regiao,
+            "Salário": descrever_salario(concurso, cargos)}
 
 
 def chave(concurso: dict, municipios: dict) -> str | None:

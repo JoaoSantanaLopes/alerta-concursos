@@ -21,33 +21,38 @@ ATUALIZACOES = {
 }
 
 
-def enviar(concursos: list[dict], cfg: dict) -> list[dict]:
-    """Retorna os concursos efetivamente enviados."""
-    grupos = []
+def enviar(concursos: list[dict], destino: str, cfg: dict) -> list[dict]:
+    """Junta os concursos no menor número de mensagens. Retorna os efetivamente enviados."""
+    partes = []
     for regiao, titulo in GRUPOS.items():
         grupo = [c for c in concursos if c["Região"] == regiao]
         if grupo:
-            grupos.append((f"<b>{titulo.format(len(grupo))}</b>", grupo))
+            partes += [(f"<b>{titulo.format(len(grupo))}</b>", None)] + [(_formatar(c), c) for c in grupo]
 
-    if cfg["canal"] == "email":
-        textos = [t for titulo, grupo in grupos for t in (titulo, *map(_formatar, grupo))]
-        _email("\n\n".join(textos), f"🔔 {len(concursos)} concurso(s) novo(s)", cfg["email"])
-        return concursos
+    mensagens = [[]]
+    for parte in partes:
+        # O Telegram aceita até 4096 caracteres por mensagem.
+        if sum(len(texto) + 2 for texto, _ in [*mensagens[-1], parte]) > 4096:
+            mensagens.append([])
+        mensagens[-1].append(parte)
 
     enviados = []
-    for titulo, grupo in grupos:
-        _telegram(titulo)
-        enviados += [c for c in grupo if _telegram(_formatar(c))]
+    for mensagem in mensagens:
+        texto = "\n\n".join(texto for texto, _ in mensagem)
+        if texto and _entregar(texto, "🔔 Concursos novos", destino, cfg):
+            enviados += [c for _, c in mensagem if c]
     return enviados
 
 
-def avisar(texto: str, cfg: dict) -> None:
+def avisar(texto: str, destino: str, cfg: dict) -> None:
     """Avisa quem cuida do programa que algo quebrou."""
-    texto = escape(texto[:3000])
+    _entregar(escape(texto[:3000]), "⚠️ Problema na busca de concursos", destino, cfg)
+
+
+def _entregar(texto: str, assunto: str, destino: str, cfg: dict) -> bool:
     if cfg["canal"] == "email":
-        _email(texto, "⚠️ Problema na busca de concursos", cfg["email"])
-    else:
-        _telegram(texto)
+        return _email(texto, assunto, destino, cfg["email"])
+    return _telegram(texto, destino)
 
 
 def _formatar(concurso: dict) -> str:
@@ -65,14 +70,18 @@ def _formatar(concurso: dict) -> str:
     ])
 
 
-def _telegram(texto: str) -> bool:
+def _telegram(texto: str, destino: str, opcoes: list[str] | None = None) -> bool:
+    """As 'opcoes' viram botões, que respondem com o próprio texto."""
     url = f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage"
     mensagem = {
-        "chat_id": os.environ["CHAT_ID"],
+        "chat_id": destino,
         "text": texto,
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
     }
+    if opcoes:
+        mensagem["reply_markup"] = {"keyboard": [[o] for o in opcoes], "one_time_keyboard": True,
+                                    "resize_keyboard": True}
     try:
         resposta = requests.post(url, json=mensagem, timeout=30)
     except requests.RequestException as e:
@@ -84,12 +93,17 @@ def _telegram(texto: str) -> bool:
     return resposta.ok
 
 
-def _email(texto: str, assunto: str, cfg: dict) -> None:
+def _email(texto: str, assunto: str, destino: str, cfg: dict) -> bool:
     msg = MIMEText(texto.replace("\n", "<br>"), "html")
     msg["Subject"] = assunto
     msg["From"] = os.environ["SMTP_USER"]
-    msg["To"] = os.environ["EMAIL_TO"]
-    with smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"]) as servidor:
-        servidor.starttls()
-        servidor.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
-        servidor.send_message(msg)
+    msg["To"] = destino
+    try:
+        with smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"]) as servidor:
+            servidor.starttls()
+            servidor.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+            servidor.send_message(msg)
+    except (OSError, smtplib.SMTPException) as e:
+        print(f"Falha no e-mail: {type(e).__name__}")
+        return False
+    return True

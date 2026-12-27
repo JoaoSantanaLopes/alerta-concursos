@@ -1,24 +1,23 @@
-import hashlib
 import time
-from datetime import datetime, timezone
+import bot
 import scraper_ache
 import scraper_pci
-from config import carregar_config, conferir_cidades
+from config import carregar_config
 from filtros import FORA, ainda_aberto, avaliar, chave, resolver_regiao
-from localidades import UFS, carregar_estados, carregar_municipios
+from localidades import carregar_estados, carregar_municipios
 from notificar import avisar, enviar
-from repository import Dynamo, SQLite, ja_visto
+from repository import Dynamo, SQLite, assinar, compactar, descompactar
 
 
-# Segundos de busca. O Lambda é encerrado em 240 e precisa de folga para enviar o que achou.
-TEMPO_DE_BUSCA = 150
+# Segundos de busca. O Lambda é encerrado em 300 e precisa de folga para enviar o que achou.
+TEMPO_DE_BUSCA = 200
 
 
-def buscar_novos(fonte, estados: list[dict], pessoas: list[dict], municipios: dict, repo,
-                 fim: float, erros: list[str]) -> list[dict]:
-    """Concursos da fonte que interessam a alguém e ainda não foram enviados. Anota os 'erros'."""
+def ler_novos(fonte, estados: list[dict], pessoas: dict, municipios: dict, repo, fim: float,
+              erros: list[str]) -> list[dict]:
+    """Junta as notícias já guardadas às novas, que são as únicas abertas. Anota os 'erros'."""
     listados, falhas = [], 0
-    for secao in fonte.secoes(estados, any(p["incluir_nacional"] for p in pessoas)):
+    for secao in fonte.secoes(estados, any(p["incluir_nacional"] for p in pessoas.values())):
         try:
             listados += fonte.listar(*secao)
         except Exception as e:
@@ -29,94 +28,113 @@ def buscar_novos(fonte, estados: list[dict], pessoas: list[dict], municipios: di
     if not listados and not falhas:
         erros.append(f"{fonte.NOME}: listagem vazia, o site provavelmente mudou")
 
-    filtro = hashlib.md5(str(pessoas).encode()).hexdigest()
-    candidatos = [
-        c for c in listados
-        if ainda_aberto(c)
-        and any(resolver_regiao(c, c["Concurso"], p, municipios) != FORA for p in pessoas)
-        and not ja_visto(repo.ler(c["Link"]), filtro)
-    ]
-    print(f"{fonte.NOME}: abrindo {len(candidatos)} de {len(listados)} notícia(s)...")
+    lidos, candidatos = [], []
+    for c in filter(ainda_aberto, listados):
+        interessados = [id_ for id_, p in pessoas.items()
+                        if resolver_regiao(c, c["Concurso"], p, municipios) != FORA]
+        registro = repo.ler(c["Link"]) if interessados else {}
+        recebido = registro.get("enviado_para", {})
+        item = {"Assinatura": assinar(c), "Recebido": recebido, "Concurso": c,
+                "Pendentes": [id_ for id_ in interessados if id_ not in recebido]}
+        if registro.get("assinatura") == item["Assinatura"]:
+            lidos.append({**item, "Pagina": descompactar(registro["pagina"]), "Gravar": False})
+        elif item["Pendentes"]:
+            candidatos.append(item)
+    print(f"{fonte.NOME}: abrindo {len(candidatos)} de {len(listados)} notícia(s), {len(lidos)} já guardada(s)...")
 
-    novos, lidos = [], 0
-    for i, concurso in enumerate(candidatos):
+    novas, completas = [], 0
+    for i, item in enumerate(candidatos):
         if time.monotonic() > fim:
             erros.append(f"{fonte.NOME}: faltou tempo, {len(candidatos) - i} notícia(s) ficaram para a próxima")
             candidatos = candidatos[:i]
             break
         time.sleep(0.3)
+        c = item["Concurso"]
         try:
-            concurso = fonte.detalhar(concurso)
+            pagina = fonte.detalhar(c)
         except Exception as e:
-            print(f"  Erro ao abrir {concurso['Link']}: {e}")
+            print(f"  Erro ao abrir {c['Link']}: {e}")
             continue
-        if not concurso["Cargos"]:
+        if not pagina["Cargos"]:
             continue
-        lidos += concurso["Inscrição Até"] != "-"
-        avaliado = avaliar(concurso, pessoas, municipios) if ainda_aberto(concurso) else None
-        if avaliado:
-            novos.append(avaliado)
-        else:
-            agora = datetime.now(timezone.utc).isoformat()
-            repo.gravar(concurso["Link"], concurso=concurso["Concurso"], descartado_em=agora, filtro=filtro)
+        completas += pagina["Inscrição Até"] != "-"
+        # Guarda só o que a página acrescenta à listagem.
+        novas.append({**item, "Gravar": True, "Pagina": {k: v for k, v in pagina.items() if c.get(k) != v}})
 
-    if len(candidatos) >= 5 and lidos < len(candidatos) / 2:
-        erros.append(f"{fonte.NOME}: só {lidos} de {len(candidatos)} notícias lidas com cargos e prazo, "
+    if len(candidatos) >= 5 and completas < len(candidatos) / 2:
+        erros.append(f"{fonte.NOME}: só {completas} de {len(candidatos)} notícias lidas com cargos e prazo, "
                      "o site mudou ou está bloqueando")
-    return novos
+    return lidos + novas
 
 
-def tirar_repetidos(novos: list[dict], municipios: dict, repo) -> list[dict]:
+def tirar_repetidos(avisos: list[dict], id_: str, municipios: dict, repo) -> list[dict]:
     """Só compara entre fontes: na mesma fonte, dois links são dois concursos."""
     unicos, fontes = [], {}
-    for concurso in novos:
-        id_ = concurso["Chave"] = chave(concurso, municipios)
-        fonte = id_ and (fontes.get(id_) or (repo.ler(id_) or {}).get("concurso"))
-        if not fonte or fonte == concurso["Fonte"]:
-            fontes[id_] = concurso["Fonte"]
-            unicos.append(concurso)
-        else:
-            repo.gravar(concurso["Link"], concurso=concurso["Concurso"])
+    for aviso in avisos:
+        orgao = aviso["Chave"] = chave(aviso, municipios)
+        fonte = orgao and (fontes.get(orgao) or repo.ler(orgao).get("enviado_para", {}).get(id_))
+        if not fonte or fonte == aviso["Fonte"]:
+            fontes[orgao] = aviso["Fonte"]
+            unicos.append(aviso)
     return unicos
 
 
 def main(event=None, context=None):
-    cfg = carregar_config(UFS.split("|"))
+    cfg = carregar_config()
+    banco = cfg["banco"]
+    repo = Dynamo(**banco["dynamo"]) if banco["tipo"] == "dynamo" else SQLite(banco["caminho"])
+    if "requestContext" in (event or {}):  # veio do Telegram, e não do agendamento
+        return bot.receber(event, cfg["areas"], repo)
     try:
-        executar(cfg)
+        executar(cfg, repo)
     except Exception as e:
-        avisar(f"⚠️ Problema na busca de concursos: {e}", cfg["notificacao"])
+        avisar(f"⚠️ Problema na busca de concursos: {e}", cfg["dono"], cfg["notificacao"])
         raise
 
 
-def executar(cfg: dict) -> None:
+def executar(cfg: dict, repo) -> None:
     fim = time.monotonic() + TEMPO_DE_BUSCA
-    estados, pessoas = carregar_estados(), cfg["pessoas"]
+    # Fica de fora quem pausou ou ainda não respondeu a última pergunta do cadastro.
+    pessoas = {id_: {**{campo: p[campo] for campo in bot.PERGUNTAS}, "area": cfg["areas"].get(str(p["area"]), p["area"])}
+               for id_, p in repo.ler("pessoas").get("pessoas", {}).items()
+               if "incluir_nacional" in p and not p.get("pausado")}
+    if not pessoas:
+        raise RuntimeError("ninguém cadastrado")
 
     # Soma o que todos pediram, para buscar cada estado uma vez só.
-    ufs = sorted({uf for p in pessoas for uf in p["ufs"]})
+    estados = carregar_estados()
+    ufs = sorted({uf for p in pessoas.values() for uf in p["ufs"]})
     municipios = {uf: carregar_municipios(uf) for uf in ufs}
-    conferir_cidades(pessoas, municipios)
 
-    banco = cfg["banco"]
-    repo = Dynamo(**banco["dynamo"]) if banco["tipo"] == "dynamo" else SQLite(banco["caminho"])
-
-    novos, erros = [], []
+    lidos, erros = [], []
     for fonte in (scraper_pci, scraper_ache):
         try:
-            novos += buscar_novos(fonte, [estados[uf] for uf in ufs], pessoas, municipios, repo, fim, erros)
+            lidos += ler_novos(fonte, [estados[uf] for uf in ufs], pessoas, municipios, repo, fim, erros)
         except Exception as e:
             # Uma fonte fora do ar não impede o aviso da outra.
             erros.append(f"{fonte.NOME}: {e}")
 
-    novos = tirar_repetidos(novos, municipios, repo)
-    enviados = enviar(novos, cfg["notificacao"]) if novos else []
-    for concurso in enviados:
-        agora = datetime.now(timezone.utc).isoformat()
-        repo.gravar(concurso["Link"], concurso=concurso["Concurso"], notificado_em=agora)
-        if concurso["Chave"]:
-            repo.gravar(concurso["Chave"], concurso=concurso["Fonte"], notificado_em=agora)
-    print(f"{len(enviados)} de {len(novos)} concurso(s) enviados.")
+    for numero, (id_, pessoa) in enumerate(pessoas.items(), 1):
+        pendentes = [{**item["Concurso"], **item["Pagina"]} for item in lidos if id_ in item["Pendentes"]]
+        avisos = [a for c in pendentes if ainda_aberto(c) and (a := avaliar(c, pessoa, municipios))]
+        novos = tirar_repetidos(avisos, id_, municipios, repo)
+        enviados = enviar(novos, id_, cfg["notificacao"])
+        for c in enviados:
+            if c["Chave"]:
+                recebido = repo.ler(c["Chave"]).get("enviado_para", {})
+                repo.gravar(c["Chave"], concurso=c["Concurso"], enviado_para={**recebido, id_: c["Fonte"]})
+        # O repetido conta como recebido. O que falhou é tentado de novo na próxima.
+        entregues = {a["Link"] for a in avisos} - {c["Link"] for c in novos if c not in enviados}
+        for item in lidos:
+            if item["Concurso"]["Link"] in entregues:
+                item["Recebido"][id_] = item["Concurso"]["Fonte"]
+                item["Gravar"] = True
+        print(f"Pessoa {numero}: {len(enviados)} de {len(novos)} concurso(s) enviados.")
+
+    for item in lidos:
+        if item["Gravar"]:
+            repo.gravar(item["Concurso"]["Link"], concurso=item["Concurso"]["Concurso"], enviado_para=item["Recebido"],
+                        assinatura=item["Assinatura"], pagina=compactar(item["Pagina"]))
 
     if erros:
         raise RuntimeError("; ".join(erros))
