@@ -10,7 +10,7 @@ MUNICIPIOS = {"MG": compilar_municipios(["Betim"]), "SP": compilar_municipios(["
 
 
 AREAS = {"ti": {"radicais": ["sistema"]}, "saude": {"radicais": ["medic"]}}
-TI, SAUDE = ({"ufs": ["MG"], "cidades": [], "incluir_nacional": True, "area": area} for area in AREAS)
+TI, SAUDE = ({"lugares": {"MG": []}, "incluir_nacional": True, "area": area} for area in AREAS)
 
 
 def fonte(nome, *itens):
@@ -41,9 +41,11 @@ class Busca(unittest.TestCase):
         self.pessoas = {"dono": TI}
         self.addCleanup(self.repo.conn.close)
 
-    def rodar(self, *fontes, entrou=None, bloqueou=(), tempo=60):
+    def rodar(self, *fontes, entrou=None, bloqueou=(), quebrou=None, tempo=60):
         """Uma execução completa. Devolve os links que cada pessoa recebeu e guarda o erro."""
         def enviar(concursos, destino, _):
+            if destino == quebrou:
+                raise RuntimeError("quebrou no meio")
             enviados = [] if destino in bloqueou else concursos
             recebidos[destino] = [c["Link"] for c in enviados]
             return enviados
@@ -94,12 +96,12 @@ class Busca(unittest.TestCase):
     def test_quem_entra_so_por_outro_estado_nao_reabre_este(self):
         f = fonte("PCI", {"Link": "1", "Cargos": ["Médico"]}, {"Link": "2", "UFs": ["SP"], "Concurso": "Prefeitura de Santos"})
         self.rodar(f)
-        self.assertEqual(self.rodar(f, entrou={"bia": {**TI, "ufs": ["SP"]}}), {"dono": [], "bia": ["2"]})
+        self.assertEqual(self.rodar(f, entrou={"bia": {**TI, "lugares": {"SP": []}}}), {"dono": [], "bia": ["2"]})
         self.assertEqual(f.abertas, ["1", "2"])
 
     def test_area_propria_pausa_e_cadastro_incompleto(self):
         f = fonte("PCI", {"Link": "1", "Cargos": ["Gari"]})
-        incompleta = {campo: v for campo, v in TI.items() if campo != "incluir_nacional"}
+        incompleta = {"cadastro": {"passo": "area", "lugares": {}}}
         entrou = {"ana": {**TI, "area": {"radicais": ["gari"]}}, "bia": {**TI, "pausado": True}, "caio": incompleta}
         self.assertEqual(self.rodar(f, entrou=entrou), {"dono": [], "ana": ["1"]})
 
@@ -107,6 +109,13 @@ class Busca(unittest.TestCase):
         self.pessoas = {}
         self.rodar(fonte("PCI"))
         self.assertIn("ninguém cadastrado", self.erro)
+
+    def test_erro_no_meio_nao_repete_o_que_ja_foi_enviado(self):
+        f = fonte("PCI", {"Link": "1"})
+        self.assertEqual(self.rodar(f, entrou={"ana": TI}, quebrou="ana"), {"dono": ["1"]})
+        self.assertIn("quebrou", self.erro)
+        self.assertEqual(self.rodar(f), {"dono": [], "ana": ["1"]})
+        self.assertEqual(f.abertas, ["1"])
 
     def test_falha_com_uma_pessoa_nao_afeta_a_outra(self):
         f = fonte("PCI", {"Link": "1"})

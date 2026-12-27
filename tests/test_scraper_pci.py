@@ -3,7 +3,7 @@ import tests  # noqa: F401  (inclui src no caminho)
 from unittest.mock import patch
 from scraper_pci import detalhar, ler_listagem
 
-MG = {"sigla": "MG", "regiao": {"nome": "Sudeste"}}
+MG = {"sigla": "MG", "regiao": "Sudeste"}
 
 
 def item(link, detalhes="2 vagas até R$ 5.000,00"):

@@ -80,7 +80,9 @@ def _telegram(texto: str, destino: str, opcoes: list[str] | None = None) -> bool
         "disable_web_page_preview": True,
     }
     if opcoes:
-        mensagem["reply_markup"] = {"keyboard": [[o] for o in opcoes], "one_time_keyboard": True,
+        colunas = 2 if len(opcoes) > 5 else 1
+        linhas = [opcoes[i:i + colunas] for i in range(0, len(opcoes), colunas)]
+        mensagem["reply_markup"] = {"keyboard": linhas, "one_time_keyboard": True,
                                     "resize_keyboard": True}
     try:
         resposta = requests.post(url, json=mensagem, timeout=30)

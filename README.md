@@ -59,14 +59,13 @@ rode dentro de `src/`:
 from repository import SQLite
 
 SQLite("../output/notificados.db").gravar("pessoas", pessoas={
-    "<chat id>": {"ufs": ["MG"], "cidades": ["Belo Horizonte", "Betim"], "incluir_nacional": True, "area": "TI"},
+    "<chat id>": {"lugares": {"MG": ["Belo Horizonte", "Betim"], "SP": []}, "incluir_nacional": True, "area": "TI"},
 })
 ```
 
-* `ufs`: estados em que a pessoa aceitaria trabalhar. Um cargo com local fora deles, como
-"Informática (Manaus-AM)", é descartado mesmo em concurso nacional
-
-* `cidades`: vazia vale o estado inteiro
+* `lugares`: os estados em que a pessoa aceitaria trabalhar e as cidades de cada um. Lista
+vazia vale o estado inteiro. Um cargo com local fora deles, como "Informática (Manaus-AM)",
+é descartado mesmo em concurso nacional
 
 * `area`: o nome de uma das áreas do `config.yaml` ou as próprias regras, como
 `{"radicais": ["enferm"]}`
@@ -81,10 +80,6 @@ notícia e nos cargos:
 
 * **não cita cidade nenhuma** → vai para o grupo "revisar", em vez de sumir
 
-Com `cidades` vazia, qualquer município dos estados escolhidos conta como sendo da
-região. As cidades limitam só o estado delas: com `ufs` MG e RJ e apenas
-cidades mineiras na lista, o RJ entra inteiro.
-
 Nomes de cidade só valem quando aparecem com maiúscula. É o que separa o
 município `Datas` da palavra `datas` de um edital, sem precisar de lista de
 exceções.
@@ -92,6 +87,9 @@ exceções.
 ## O que configurar no `config.yaml`
 
 ### Áreas
+
+Cada área vira um botão no cadastro. As que já vêm prontas foram testadas com os cargos de
+centenas de concursos reais.
 
 Use `radicais` (casam início de palavra) em vez de frases inteiras, pois isso evita
 perder variações como "Analista de Sistema" no singular. Exemplo para enfermagem:
@@ -162,8 +160,10 @@ banco:
 
 ## Cadastro pelo bot
 
-Quem abre o link `https://t.me/<bot>?start=<CONVITE>` responde área, estados (até 5), cidades
-e se quer nacionais. Depois usa `/preferencias`, `/pausar`, `/voltar` e `/sair`. Quem não tem
+Quem abre o link `https://t.me/<bot>?start=<CONVITE>` escolhe a área, os lugares e se quer
+nacionais. Para o lugar, basta uma cidade: o bot descobre o estado e oferece só ela, a região
+dela (a região imediata do IBGE) ou o estado inteiro. Dá para somar outros lugares, em até 5
+estados. Depois a pessoa usa `/preferencias`, `/pausar`, `/voltar` e `/sair`. Quem não tem
 o convite não entra, e quem bloqueia o bot fica pausado.
 
 O Telegram chama o próprio Lambda. Para ligar:

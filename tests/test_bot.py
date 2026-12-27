@@ -5,15 +5,19 @@ from unittest.mock import patch
 import tests  # noqa: F401  (inclui src no caminho)
 import bot
 import main
-from localidades import compilar_municipios
 from repository import SQLite
 
 AREAS = {"TI": {"radicais": ["sistema"]}}
-MUNICIPIOS = {"MG": compilar_municipios(["Belo Horizonte", "Betim"]), "SP": compilar_municipios(["Santos"])}
+CIDADES = {f"{nome} - {uf}": {"municipio-nome": nome, "UF-sigla": uf, "UF-nome": estado, "regiao-imediata-id": regiao}
+           for nome, uf, estado, regiao in [
+               ("Belo Horizonte", "MG", "Minas Gerais", 1), ("Betim", "MG", "Minas Gerais", 1),
+               ("Santa Luzia", "MG", "Minas Gerais", 1), ("Uberaba", "MG", "Minas Gerais", 2),
+               ("Santa Luzia", "PB", "Paraíba", 3), ("São Paulo", "SP", "São Paulo", 4)]}
+SO_BETIM, REGIAO, ESTADO = "Só Betim", "Betim e região (3 cidades)", "Estado inteiro (MG)"
 
 
 @patch.dict(os.environ, {"BOT_TOKEN": "x", "CHAT_ID": "1", "CONVITE": "segredo"})
-@patch("bot.carregar_municipios", MUNICIPIOS.get)
+@patch("localidades.carregar_cidades", lambda: CIDADES)
 class Bot(unittest.TestCase):
     def setUp(self):
         self.repo = SQLite(":memory:")
@@ -33,12 +37,18 @@ class Bot(unittest.TestCase):
 
     def test_cadastro_completo(self):
         self.assertEqual(self.dizer("/start segredo"), (bot.PERGUNTAS["area"], ["TI"]))
-        self.assertEqual(self.dizer("ti")[0], bot.PERGUNTAS["ufs"])
-        self.assertEqual(self.dizer("mg e sp")[0], bot.PERGUNTAS["cidades"])
-        self.assertEqual(self.dizer("Betim, belo horizonte"), (bot.PERGUNTAS["incluir_nacional"], ["Sim", "Não"]))
-        self.assertIn("próximo domingo", self.dizer("Não")[0])
-        self.assertEqual(self.pessoa(), {"area": "TI", "ufs": ["MG", "SP"], "cidades": ["Betim", "belo horizonte"],
-                                         "incluir_nacional": False, "pausado": False})
+        self.assertEqual(self.dizer("ti"), (bot.PERGUNTAS["lugares"], None))
+        texto, opcoes = self.dizer("betim")
+        self.assertIn("Betim - MG", texto)
+        self.assertEqual(opcoes, [SO_BETIM, REGIAO, ESTADO])
+        texto, opcoes = self.dizer(REGIAO)
+        self.assertIn("MG: Betim, Belo Horizonte, Santa Luzia", texto)
+        self.assertEqual(opcoes, ["Pronto"])
+        self.assertIn("SP: estado inteiro", self.dizer("Estado inteiro (SP)")[0])
+        self.assertEqual(self.dizer("Pronto"), (bot.PERGUNTAS["incluir_nacional"], ["Sim", "Não"]))
+        self.assertIn("domingos", self.dizer("Não")[0])
+        self.assertEqual(self.pessoa(), {"area": "TI", "incluir_nacional": False,
+                                         "lugares": {"MG": ["Betim", "Belo Horizonte", "Santa Luzia"], "SP": []}})
         self.assertEqual(self.dizer("oi")[0], bot.AJUDA)
 
     def test_convite(self):
@@ -48,27 +58,61 @@ class Bot(unittest.TestCase):
 
     def test_resposta_errada_repete_a_pergunta(self):
         self.dizer("/start segredo")
-        self.assertIn("Não entendi", self.dizer("")[0])
+        texto, opcoes = self.dizer("")
+        self.assertIn("Não entendi", texto)
+        self.assertEqual(opcoes, ["TI"])
         self.dizer("enferm, RH")
-        self.assertEqual(self.pessoa()["area"], {"radicais": ["enferm"], "siglas": ["RH"]})
-        self.assertIn("MINAS", self.dizer("Minas")[0])
-        self.assertIn("até 5", self.dizer("MG SP RJ ES BA PR")[0])
-        self.dizer("MG")
-        self.assertIn("Santos, &lt;b&gt;", self.dizer("Betim, Santos, <b>")[0])
-        self.dizer("todas")
-        self.assertIn("Sim ou Não", self.dizer("talvez")[0])
-        self.assertEqual(self.pessoa()["passo"], "incluir_nacional")
+        self.assertIn("&lt;b&gt;", self.dizer("<b>")[0])
+        self.assertIn("Não achei", self.dizer("Pronto")[0])
+        self.assertIn("Não achei", self.dizer("Estado inteiro (XX)")[0])
+        self.dizer("Betim")
+        self.assertEqual(self.dizer("Uberaba")[1], [SO_BETIM, REGIAO, ESTADO])
+        self.dizer(ESTADO, "pronto")
+        self.assertEqual(self.dizer("talvez"), ("Responda Sim ou Não.", ["Sim", "Não"]))
         self.assertIn("enferm, RH", self.dizer("sim")[0])
+        self.assertEqual(self.pessoa()["area"], {"radicais": ["enferm"], "siglas": ["RH"]})
+
+    def test_escolha_da_cidade(self):
+        self.dizer("/start segredo", "TI")
+        for texto, opcoes in {"santa luzia": ["Santa Luzia - MG", "Santa Luzia - PB"], "Santa Luzia/PB":
+                              ["Só Santa Luzia", "Estado inteiro (PB)"], "Uberada": ["Uberaba - MG"],
+                              "são paulo": ["Só São Paulo", "Estado inteiro (SP)"], "Minas Gerais": [ESTADO],
+                              "sp": ["Estado inteiro (SP)"]}.items():
+            with self.subTest(texto):
+                self.dizer("/preferencias", "TI")
+                self.assertEqual(self.dizer(texto)[1], opcoes)
+
+    def test_soma_dos_lugares(self):
+        self.dizer("/start segredo", "TI")
+        for textos, esperado in [
+            (["Betim", SO_BETIM, "Uberaba", "Só Uberaba", "Betim", SO_BETIM], {"MG": ["Betim", "Uberaba"]}),
+            (["Betim", SO_BETIM, "MG", ESTADO], {"MG": []}),
+            ([ESTADO, "Betim", SO_BETIM], {"MG": []}),
+            (["Betim", REGIAO, "Estado inteiro (PB)"], {"MG": ["Betim", "Belo Horizonte", "Santa Luzia"], "PB": []}),
+        ]:
+            with self.subTest(textos):
+                self.dizer("/preferencias", "TI", *textos, "pronto", "sim")
+                self.assertEqual(self.pessoa()["lugares"], esperado)
+        self.dizer("/preferencias", "TI", *(f"Estado inteiro ({uf})" for uf in ("RJ", "SP", "BA", "PR", "SC")), "Betim")
+        self.assertIn("até 5", self.dizer(SO_BETIM)[0])
+        self.assertEqual(self.dizer("Estado inteiro (SC)")[1], ["Pronto"])
+
+    def test_sem_o_ibge_da_para_tentar_de_novo(self):
+        self.dizer("/start segredo", "TI")
+        with patch("localidades.carregar_cidades", side_effect=OSError):
+            self.assertIn("Mande de novo", self.dizer("Betim")[0])
+        self.assertEqual(self.dizer("Betim")[1], [SO_BETIM, REGIAO, ESTADO])
 
     def test_comandos(self):
-        self.dizer("/start segredo", "TI", "MG, SP, MG", "todas", "sim")
-        self.assertEqual(self.pessoa()["ufs"], ["MG", "SP"])
-        self.dizer("/pausar")
+        self.dizer("/start segredo", "TI", "Estado inteiro (SP)", "pronto", "sim", "/pausar")
         self.assertTrue(self.pessoa()["pausado"])
         self.dizer("/voltar")
         self.assertFalse(self.pessoa()["pausado"])
-        self.dizer("/preferencias", "TI", "MG", "Betim", "não")
-        self.assertEqual((self.pessoa()["ufs"], self.pessoa()["cidades"]), (["MG"], ["Betim"]))
+        # As preferências antigas valem até a última resposta.
+        self.dizer("/preferencias", "enferm", ESTADO, "pronto")
+        self.assertEqual((self.pessoa()["area"], self.pessoa()["lugares"]), ("TI", {"SP": []}))
+        self.dizer("não")
+        self.assertEqual(self.pessoa()["lugares"], {"MG": []})
         self.dizer("/start segredo", id_=8)
         self.dizer("/sair")
         self.assertIsNone(self.pessoa())
