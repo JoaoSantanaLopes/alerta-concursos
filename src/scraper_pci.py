@@ -2,11 +2,12 @@
 import re
 import requests
 from bs4 import BeautifulSoup
-from localidades import normalizar
+from localidades import UFS, normalizar
 
 
 NOME = "PCI Concursos"
 URL = "https://www.pciconcursos.com.br/concursos/{}/"
+REGIOES = ["norte", "nordeste", "centrooeste", "sudeste", "sul"]
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 }
@@ -20,31 +21,20 @@ def baixar(url: str) -> bytes:
 
 def listar(estados: list[dict], incluir_nacional: bool) -> list[dict]:
     """O PCI publica uma página por região do país, com uma seção por estado."""
-    regioes = {}
-    for estado in estados:
-        regiao = normalizar(estado["regiao"]["nome"]).replace(" ", "")
-        regioes.setdefault(regiao, []).append(estado["sigla"])
-
     concursos = []
-    for regiao, ufs in regioes.items():
-        soup = BeautifulSoup(baixar(URL.format(regiao)), "html.parser")
-        for uf in ufs:
-            concursos += extrair_secao(soup, uf, [uf])
-        concursos += extrair_secao(soup, regiao.upper(), ufs)
-    if incluir_nacional:
-        soup = BeautifulSoup(baixar(URL.format("nacional")), "html.parser")
-        concursos += extrair_secao(soup, "NACIONAL", [])
+    for pagina in REGIOES + ["nacional"] * incluir_nacional:
+        concursos += ler_listagem(baixar(URL.format(pagina)), estados)
     return concursos
 
 
-def extrair_secao(soup: BeautifulSoup, secao: str, ufs: list[str]) -> list[dict]:
-    """A seção é ancorada pelo id do cabeçalho ('MG', 'NACIONAL'), não pelo texto."""
-    cabecalho = soup.find(id=secao)
+def ler_listagem(html: bytes, estados: list[dict]) -> list[dict]:
     concursos = []
-    for item in cabecalho.find_all_next(class_="ca") if cabecalho else []:
-        if item.find_previous(class_="ua") is not cabecalho:
-            break
+    for item in BeautifulSoup(html, "html.parser").select(".ca"):
         link = item.find("a", href=True)
+        secao = item.find_previous(class_="ua")["id"]
+        ufs = ufs_do_concurso(secao, link["href"], estados)
+        if not ufs and secao != "NACIONAL":
+            continue
         detalhes = " ".join(t.get_text() for t in item.select(".cd"))
         situacao = " ".join(t.get_text(" ", strip=True) for t in item.select(".ce"))
         concursos.append({
@@ -59,6 +49,17 @@ def extrair_secao(soup: BeautifulSoup, secao: str, ufs: list[str]) -> list[dict]
             "UFs": ufs,
         })
     return concursos
+
+
+def ufs_do_concurso(secao: str, link: str, estados: list[dict]) -> list[str]:
+    """
+    Estados pedidos que o concurso atende. A seção é a do estado da sede, mas o link
+    lista os demais: '...-distrito-naval-rj-mg-es-abre-...' também vale para MG.
+    """
+    outros = re.search(rf"-((?:{UFS})(?:(?:-e)?-(?:{UFS}))+)-", link, re.IGNORECASE)
+    citadas = {secao, *(outros[1].upper().split("-") if outros else [])}
+    return [e["sigla"] for e in estados
+            if e["sigla"] in citadas or normalizar(e["regiao"]["nome"]).replace(" ", "").upper() == secao]
 
 
 def detalhar(concurso: dict) -> dict:

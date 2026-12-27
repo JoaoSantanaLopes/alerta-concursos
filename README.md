@@ -59,7 +59,9 @@ regiao:
 ```
 
 Você escolhe quantos estados quiser: um, vários (`ufs: [MG, SP]`) ou o país todo
-(`ufs: todos`). Só são consultadas as páginas e os feeds dos estados pedidos.
+(`ufs: todos`). São os
+estados em que você aceitaria trabalhar: um cargo com local fora deles, como
+"Informática (Manaus-AM)", é descartado mesmo em concurso nacional.
 
 A região é resolvida contra a lista oficial de municípios dos estados escolhidos
 (API do IBGE), procurando nomes de cidade no título do concurso, no texto da
@@ -147,8 +149,10 @@ banco:
 4. Abre cada notícia e pega cargos, prazo e texto
 5. Mantém quem tem vaga na área e não está fora da região
 6. Ignora o que já foi avisado por outra fonte (mesmo órgão e mesmo prazo)
-7. Envia em dois grupos: "na sua região" e "revisar" (região não confirmada)
-8. Guarda os enviados e os descartados. Um descartado é reavaliado depois de 7 dias
+7. Mostra o salário do cargo quando a notícia informa; senão, a faixa do edital
+8. Marca com 🔄 o que é retificação, prorrogação ou reabertura
+9. Envia em dois grupos: "na sua região" e "revisar" (região não confirmada)
+10. Guarda os enviados e os descartados. Um descartado é reavaliado depois de 7 dias
    ou quando as preferências mudam
 
 Se uma fonte falhar, a outra ainda é enviada e a execução termina com erro.

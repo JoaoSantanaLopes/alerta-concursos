@@ -1,5 +1,6 @@
 """Envio dos concursos por Telegram ou email. As credenciais vêm do .env."""
 import os
+import re
 import smtplib
 from email.mime.text import MIMEText
 from html import escape
@@ -10,6 +11,13 @@ from filtros import INDETERMINADO, NA_REGIAO
 GRUPOS = {
     NA_REGIAO: "🔔 {} concurso(s) novo(s) na sua região!",
     INDETERMINADO: "🔎 {} concurso(s) para revisar (região não confirmada)",
+}
+
+# O site publica cada mudança do edital como uma notícia nova.
+ATUALIZACOES = {
+    "prorrog": "Inscrições prorrogadas",
+    "reabre|reabert": "Inscrições reabertas",
+    "retific": "Edital retificado",
 }
 
 
@@ -35,9 +43,12 @@ def enviar(concursos: list[dict], cfg: dict) -> list[dict]:
 
 def _formatar(concurso: dict) -> str:
     c = {campo: escape(str(valor)[:3000]) for campo, valor in concurso.items()}
+    noticia = f"{concurso['Link']} {concurso['Concurso']}".lower()
+    atualizacao = [f"🔄 {texto}" for padrao, texto in ATUALIZACOES.items() if re.search(padrao, noticia)]
     return "\n".join([
+        *atualizacao[:1],
         f"📌 <b>{c['Concurso']}</b>",
-        f"💰 {c.get('Salário Até', '-')} | 🎓 {c.get('Nível', '-')} | 👥 {c.get('Vagas', '-')} vaga(s)",
+        f"💰 {c.get('Salário', '-')} | 🎓 {c.get('Nível', '-')} | 👥 {c.get('Vagas', '-')} vaga(s)",
         f"📅 Inscrição até: {c['Inscrição Até']}",
         f"💼 {c['Cargos Encontrados']}",
         *([] if concurso["UFs"] else ["🇧🇷 Abrangência nacional"]),

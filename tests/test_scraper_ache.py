@@ -9,8 +9,8 @@ NOTICIA = """<article><h1>Concurso Betim-MG</h1>
 <table><tr><td>Encerra inscrições</td><td>27/01/2027</td></tr>
 <tr><td>Salários até</td><td>R$ 5.010,16</td></tr></table>
 <h2>Cargos, vagas e salários</h2>
-<table><tr><th>Função</th><th>Requisitos</th></tr>
-<tr><td>Analista de Sistemas</td><td>Superior em Informática</td></tr></table>
+<table><tr><th>Função</th><th>Requisitos</th><th>Taxa</th><th>Salário</th></tr>
+<tr><td>Analista de Sistemas</td><td>Superior em Informática</td><td>R$ 90,00</td><td>R$ 4.100,50</td></tr></table>
 <ul><li>Médico (2)</li><li>Assistente (1) - Exige curso de Informática</li></ul>
 <p>Níveis médio e superior.</p><h2>Provas</h2><ul><li>Noções de Informática: 10 questões</li></ul>
 <h2>Sobre o autor</h2><p>Fulano de Uberaba</p></article>""".encode()
@@ -37,7 +37,7 @@ class Ache(unittest.TestCase):
         self.assertEqual(noticia["Salário Até"], "R$ 5.010,16")
         self.assertEqual(noticia["Nível"], "Médio/Superior")
         self.assertNotIn("Uberaba", noticia["Corpo"])
-        self.assertLessEqual({"Analista de Sistemas", "Médico (2)", "Assistente (1)"}, set(noticia["Cargos"]))
+        self.assertLessEqual({"Analista de Sistemas - R$ 4.100,50", "Médico (2)", "Assistente (1)"}, set(noticia["Cargos"]))
         self.assertFalse([c for c in noticia["Cargos"] if "Informática" in c])
 
     def test_sem_lista_usa_as_frases(self):

@@ -1,7 +1,9 @@
 # Preferências de busca.
 
 regiao:
-  # Estados a buscar, pelas siglas do IBGE. Use "todos" para o Brasil inteiro.
+  # Estados em que você aceitaria trabalhar, pelas siglas do IBGE. Use "todos" para o
+  # Brasil inteiro. Cargo nacional com local fora deles, como "Informática (Manaus-AM)",
+  # é descartado.
   ufs:
     - MG
 
@@ -108,6 +110,10 @@ area:
     - rede hu brasil
     - educacao, ciencia e tecnologia
     - ciencias exatas e tecnologicas
+    - centro federal de educacao tecnologica
+    - sistema de selecao unificada
+    - rede federal de educacao profissional e tecnologica
+    - programas de pos
 
 notificacao:
   canal: telegram  # telegram | email

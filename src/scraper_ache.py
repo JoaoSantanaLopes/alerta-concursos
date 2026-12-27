@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from bs4 import BeautifulSoup
+from filtros import VALOR
 from localidades import normalizar
 from scraper_pci import baixar
 
@@ -62,13 +63,18 @@ def detalhar(concurso: dict) -> dict:
 
 def extrair_cargos(artigo) -> list[str]:
     """Itens de lista e primeira coluna das tabelas. Sem nenhum dos dois, as frases do texto."""
-    def textos(seletor):
+    def tags(seletor):
         for tag in artigo.select(seletor):
             secao = tag.find_previous(["h2", "h3"])
             if not secao or not NAO_E_CARGO.search(normalizar(secao.get_text())):
-                yield tag.get_text(" ", strip=True)
+                yield tag
 
-    # "Assistente (1) - Exige curso de informática": o requisito não é o cargo.
-    cargos = [re.split(r" [-–] (?:Exige|Pede)", t)[0] for t in textos("li, td:first-child")]
-    frases = (f for t in textos("p") for f in re.split(r"(?<=[.;]) ", t))
+    def cargo(tag):
+        # "Assistente (1) - Exige curso de informática": o requisito não é o cargo.
+        nome = re.split(r" [-–] (?:Exige|Pede)", tag.get_text(" ", strip=True))[0]
+        salario = tag.name == "td" and re.search(VALOR, tag.parent.get_text(" "))
+        return f"{nome} - {salario[0]}" if salario else nome
+
+    cargos = [cargo(tag) for tag in tags("li, td:first-child")]
+    frases = (f for p in tags("p") for f in re.split(r"(?<=[.;]) ", p.get_text(" ", strip=True)))
     return cargos or [f for f in frases if not NAO_E_CARGO.search(normalizar(f))]
