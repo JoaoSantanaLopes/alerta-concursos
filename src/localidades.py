@@ -1,7 +1,8 @@
 """Estados e municípios do IBGE, usados para identificar a região de um concurso."""
+import json
 import re
 import unicodedata
-import requests
+from rede import baixar
 
 
 URL_ESTADOS = "https://servicodados.ibge.gov.br/api/v1/localidades/estados"
@@ -9,12 +10,11 @@ UFS = "AC|AL|AM|AP|BA|CE|DF|ES|GO|MA|MG|MS|MT|PA|PB|PE|PI|PR|RJ|RN|RO|RR|RS|SC|S
 
 
 def carregar_estados() -> dict[str, dict]:
-    return {e["sigla"]: e for e in requests.get(URL_ESTADOS, timeout=30).json()}
+    return {e["sigla"]: e for e in json.loads(baixar(URL_ESTADOS))}
 
 
 def carregar_municipios(uf: str) -> re.Pattern:
-    resposta = requests.get(f"{URL_ESTADOS}/{uf}/municipios", timeout=30)
-    return compilar_municipios(m["nome"] for m in resposta.json())
+    return compilar_municipios(m["nome"] for m in json.loads(baixar(f"{URL_ESTADOS}/{uf}/municipios")))
 
 
 def compilar_municipios(nomes) -> re.Pattern:

@@ -1,5 +1,7 @@
 import unittest
 from datetime import date, timedelta
+from pathlib import Path
+import yaml
 import tests  # noqa: F401  (inclui src no caminho)
 from filtros import (
     FORA, INDETERMINADO, NA_REGIAO, aceita_local, ainda_aberto, cargos_da_area, chave,
@@ -7,7 +9,7 @@ from filtros import (
 )
 from localidades import compilar_municipios
 
-TI = {"radicais": ["informat", "sistema"], "siglas": ["ti"], "exclusoes": ["sistema unico de saude"]}
+TI = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))["area"]
 MUNICIPIOS = {
     "MG": compilar_municipios(["Belo Horizonte", "Betim", "Uberaba", "Florestal", "Datas", "João Pinheiro"]),
     "RJ": compilar_municipios(["Rio de Janeiro", "Niterói"]),
@@ -46,9 +48,20 @@ class Filtros(unittest.TestCase):
                 self.assertEqual(resolver_regiao(concurso(titulo, ufs), titulo, quem, MUNICIPIOS), esperado)
 
     def test_area(self):
-        cargos = ["Analista de Sistemas", "Analista de TI", "Tiago", "Médico do Sistema Único de Saúde"]
-        self.assertEqual(cargos_da_area(cargos, TI), cargos[:2])
-        self.assertEqual(cargos_da_area(cargos[:1], {**TI, "exclusoes": []}), cargos[:1])
+        sim = ["Analista de Sistemas", "Analista de Sistemas - Natal", "Analista de TI", "Técnico em Redes",
+               "Analista de Dados", "Professor de Inteligência Artificial", "Jogos Digitais",
+               "Tecnologia da Informação", "Professor de Tecnologia (2 vagas)", "Suporte Técnico",
+               "Infraestrutura de TI", "Sistemas Operacionais", "Sistemas de Informação", "Programador"]
+        nao = ["Tiago", "Médico do Sistema Único de Saúde", "Sistemas Agroflorestais", "Sistema Vestibular",
+               "Tecnologia de Alimentos", "Tecnologias Assistivas", "Tecnólogo em Agroecologia",
+               "Rede de Proteção", "Aldeia Cristo Redentor", "Suporte Pedagógico", "Programa Bolsa Família",
+               "Professor do Ensino Básico, Técnico e Tecnológico - Física",
+               "Instituto Federal de Educação, Ciência e Tecnologia de Minas Gerais"]
+        self.assertEqual(cargos_da_area(sim + nao, TI), sim)
+
+    def test_area_com_listas_vazias(self):
+        area = {"radicais": ["enferm"], "siglas": [], "ambiguas": None}
+        self.assertEqual(cargos_da_area(["Enfermeiro", "Médico"], area), ["Enfermeiro"])
 
     def test_local_do_cargo(self):
         for cargo, esperado in {
@@ -75,6 +88,10 @@ class Filtros(unittest.TestCase):
             (edital, ["Técnico, taxa de R$ 90,00"], "R$ 1.622,41 a R$ 8.628,87 (faixa do edital)"),
             ({**edital, "Corpo": ""}, ["Técnico"], "até R$ 8.628,87 (maior do edital)"),
             ({"Corpo": corpo}, ["Técnico"], "-"),
+            (edital, ["Professor: R$ 23,22 por hora-aula"], "R$ 23,22 por hora-aula"),
+            ({"Corpo": "", "Salário Até": "R$ 23,22 por hora-aula"}, ["Professor"],
+             "até R$ 23,22 por hora-aula (maior do edital)"),
+            (edital, ["Técnico, R$ 3242,00"], "R$ 3242,00"),
         ]:
             with self.subTest(esperado):
                 self.assertEqual(descrever_salario(dados, cargos), esperado)

@@ -31,7 +31,7 @@ def enviar(concursos: list[dict], cfg: dict) -> list[dict]:
 
     if cfg["canal"] == "email":
         textos = [t for titulo, grupo in grupos for t in (titulo, *map(_formatar, grupo))]
-        _email("\n\n".join(textos), len(concursos), cfg["email"])
+        _email("\n\n".join(textos), f"🔔 {len(concursos)} concurso(s) novo(s)", cfg["email"])
         return concursos
 
     enviados = []
@@ -39,6 +39,15 @@ def enviar(concursos: list[dict], cfg: dict) -> list[dict]:
         _telegram(titulo)
         enviados += [c for c in grupo if _telegram(_formatar(c))]
     return enviados
+
+
+def avisar(texto: str, cfg: dict) -> None:
+    """Avisa quem cuida do programa que algo quebrou."""
+    texto = escape(texto[:3000])
+    if cfg["canal"] == "email":
+        _email(texto, "⚠️ Problema na busca de concursos", cfg["email"])
+    else:
+        _telegram(texto)
 
 
 def _formatar(concurso: dict) -> str:
@@ -68,16 +77,16 @@ def _telegram(texto: str) -> bool:
         resposta = requests.post(url, json=mensagem, timeout=30)
     except requests.RequestException as e:
         # Só o tipo do erro: a mensagem dele traz a URL, que contém o token.
-        print(f"⚠️ Falha no Telegram: {type(e).__name__}")
+        print(f"Falha no Telegram: {type(e).__name__}")
         return False
     if not resposta.ok:
-        print(f"⚠️ Falha no Telegram: {resposta.text}")
+        print(f"Falha no Telegram: {resposta.text}")
     return resposta.ok
 
 
-def _email(texto: str, total: int, cfg: dict) -> None:
+def _email(texto: str, assunto: str, cfg: dict) -> None:
     msg = MIMEText(texto.replace("\n", "<br>"), "html")
-    msg["Subject"] = f"🔔 {total} concurso(s) novo(s)"
+    msg["Subject"] = assunto
     msg["From"] = os.environ["SMTP_USER"]
     msg["To"] = os.environ["EMAIL_TO"]
     with smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"]) as servidor:

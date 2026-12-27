@@ -10,6 +10,8 @@ src/
 ├── config.py         # Lê e confere config.yaml e .env
 ├── scraper_pci.py    # Fonte: PCI Concursos
 ├── scraper_ache.py   # Fonte: Ache Concursos (RSS por estado)
+├── pagina.py         # Acha os cargos em uma notícia
+├── rede.py           # Baixa páginas, com novas tentativas
 ├── filtros.py        # Região, área, prazo e concursos repetidos
 ├── localidades.py    # Estados e municípios do IBGE
 ├── repository.py     # Histórico (SQLite ou DynamoDB)
@@ -93,13 +95,21 @@ area:
     - obstetr
   siglas:             # casam como palavra inteira
     - ux
-  exclusoes:          # mata falso positivo conhecido
+  ambiguas:           # contam, menos quando seguidas de outra área
+    - saude           # "Agente de Saúde" entra, "Saúde Animal" não
+  complementos:       # o que pode vir depois de uma palavra ambígua
+    - famil           # "Saúde da Família" entra
+  exclusoes:          # trechos ignorados, em último caso
     - enfermidade
 ```
 
+Prefira `ambiguas` a `exclusoes`: em vez de listar cada caso errado, a regra vale
+para qualquer complemento. Com "tecnologia" ambígua, "Tecnologia da Informação" entra
+e "Tecnologia de Alimentos", "Tecnologias Assistivas" etc. ficam de fora. Na dúvida,
+o cargo entra. Só `radicais` é necessário; as outras listas podem ficar vazias.
+
 `exclusoes` apaga o trecho do cargo antes de procurar os radicais, então o que
-sobra ainda vale: excluir "ensino basico, tecnico e tecnologico" descarta
-"Professor EBTT - Direito" mas mantém "Professor EBTT - Informática".
+sobra ainda vale.
 
 ### Notificação
 
@@ -155,7 +165,8 @@ banco:
 10. Guarda os enviados e os descartados. Um descartado é reavaliado depois de 7 dias
    ou quando as preferências mudam
 
-Se uma fonte falhar, a outra ainda é enviada e a execução termina com erro.
+Se uma fonte falhar ou mudar de formato, o que foi achado ainda é enviado, você recebe
+um aviso no mesmo canal e a execução termina com erro.
 
 ## Agendar execução (cron)
 

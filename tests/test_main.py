@@ -1,3 +1,4 @@
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,7 +26,12 @@ def fonte(nome, *itens):
     abertas = []
     lista = [{"Fonte": nome, "Concurso": "Prefeitura de Betim", "UFs": ["MG"], "Situação": "",
               "Inscrição Até": "04/02/2099", "Cargos": ["Analista de Sistemas"], **i} for i in itens]
-    return SimpleNamespace(NOME=nome, listar=lambda *_: lista, detalhar=detalhar, abertas=abertas)
+    def listar(secao):
+        if secao == "fora":
+            raise OSError("página fora do ar")
+        return lista
+
+    return SimpleNamespace(NOME=nome, secoes=lambda *_: [("única",)], listar=listar, detalhar=detalhar, abertas=abertas)
 
 
 @patch("main.time.sleep", lambda _: None)
@@ -34,8 +40,10 @@ class Busca(unittest.TestCase):
         self.repo = SQLite(":memory:")
         self.addCleanup(self.repo.conn.close)
 
-    def buscar(self, f, radical="sistema"):
-        return main.buscar_novos(f, [], [pessoa(radical)], MUNICIPIOS, self.repo)
+    def buscar(self, f, radical="sistema", tempo=60):
+        self.erros = []
+        fim = time.monotonic() + tempo
+        return main.buscar_novos(f, [], [pessoa(radical)], MUNICIPIOS, self.repo, fim, self.erros)
 
     def test_descartado_so_reabre_se_a_preferencia_mudar(self):
         f = fonte("A", {"Link": "1", "Cargos": ["Médico"]})
@@ -57,10 +65,34 @@ class Busca(unittest.TestCase):
         self.assertEqual(f.abertas, ["1", "1"])
 
     def test_site_ilegivel_e_erro(self):
-        with self.assertRaises(RuntimeError):
-            self.buscar(fonte("A"))
-        with self.assertRaises(RuntimeError):
-            self.buscar(fonte("A", *({"Link": str(n), "falha": True} for n in range(5))))
+        ruins = {
+            "listagem vazia": [],
+            "só 0 de 5": [{"Link": str(n), "falha": True} for n in range(5)],
+            "só 2 de 6": [{"Link": str(n), "Inscrição Até": "-" if n > 1 else "04/02/2099"} for n in range(6)],
+        }
+        for erro, itens in ruins.items():
+            with self.subTest(erro):
+                novos = self.buscar(fonte("A", *itens))
+                self.assertIn(erro, self.erros[0])
+                self.assertEqual(len(novos), 6 if "6" in erro else 0)
+
+    def test_pagina_fora_do_ar_nao_perde_as_outras(self):
+        f = fonte("A", {"Link": "1"})
+        f.secoes = lambda *_: [("fora",), ("única",)]
+        self.assertEqual(len(self.buscar(f)), 1)
+        self.assertEqual(self.erros, ["A, página fora: página fora do ar"])
+
+    def test_sem_tempo_envia_o_que_ja_achou(self):
+        f = fonte("A", {"Link": "1"}, {"Link": "2"})
+        self.assertEqual(self.buscar(f, tempo=-1), [])
+        self.assertIn("2 notícia(s) ficaram", self.erros[0])
+
+    def test_falha_vira_aviso(self):
+        cfg = {"notificacao": {"canal": "telegram"}}
+        with patch("main.carregar_config", return_value=cfg), patch("notificar._telegram") as telegram, \
+                patch("main.executar", side_effect=OSError("<IBGE>")), self.assertRaises(OSError):
+            main.main()
+        self.assertIn("&lt;IBGE&gt;", telegram.call_args[0][0])
 
     def test_repetido_sai_uma_vez_entre_fontes(self):
         pci = self.buscar(fonte("PCI", {"Link": "1"}, {"Link": "2"}))

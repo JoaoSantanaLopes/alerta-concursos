@@ -8,8 +8,10 @@ NA_REGIAO = "regiao"
 FORA = "fora"
 INDETERMINADO = "indeterminado"
 
-# A partir de mil reais, para não confundir taxa de inscrição com salário.
-VALOR = r"R\$ ?\d{1,3}(?:\.\d{3})+,\d\d"
+# A partir de mil reais, para não confundir taxa de inscrição com salário, ou por hora.
+VALOR = r"R\$ ?(?:[\d.,]+ por hora(?:[-/ ]aula)?|(?:\d{1,3}(?:\.\d{3})+|\d{4,})(?:,\d\d)?)"
+
+ADJETIVO = "al|ais|ar|ares|ic[ao]s?|iv[ao]s?|ad[ao]s?"
 
 
 def ainda_aberto(concurso: dict) -> bool:
@@ -45,14 +47,22 @@ def resolver_regiao(concurso: dict, texto: str, pessoa: dict, municipios: dict) 
 
 def cargos_da_area(cargos: list[str], area: dict) -> list[str]:
     """
-    Radicais casam início de palavra; siglas, a palavra inteira. A exclusão apaga
-    só o trecho conhecido: o que sobra do cargo ainda pode casar.
+    Radicais casam início de palavra; siglas, a palavra inteira. Palavra ambígua conta,
+    menos quando vem seguida de outra área: "Analista de Sistemas" e "Tecnologia da
+    Informação" entram, "Sistemas Agroflorestais" e "Tecnologia de Alimentos" não.
     """
-    padrao = "|".join([rf"\b{normalizar(r)}" for r in area["radicais"]]
-                      + [rf"\b{normalizar(s)}\b" for s in area["siglas"]])
-    exclusoes = "|".join(map(normalizar, area["exclusoes"])) or "$^"
+    def juntar(lista, fim=""):
+        # Lista vazia não casa com nada, em vez de casar com tudo.
+        return "|".join(normalizar(item) + fim for item in area.get(lista) or []) or "(?!)"
+
+    certas = juntar("radicais") + "|" + juntar("siglas", r"\b")
+    # O complemento vem ligado por "de" ou "para", ou é um adjetivo: "sistemas elétricos".
+    complemento = rf"(?:(?:d[aeo]s?|para) |(?=\w+(?:{ADJETIVO})\b))"
+    ambiguas = rf"(?:{juntar('ambiguas')})s?\b(?! {complemento}(?!{certas}|{juntar('complementos')}))"
+    padrao = rf"\b(?:{certas}|{ambiguas})"
+    # " - " separa o cargo do local ou da lotação, e não liga um complemento.
     return [c for c in dict.fromkeys(cargos)
-            if re.search(padrao, re.sub(exclusoes, " ", normalizar(c)))]
+            if re.search(padrao, re.sub(juntar("exclusoes"), " ", normalizar(c.replace(" - ", ", "))))]
 
 
 def aceita_local(cargo: str, ufs: list[str]) -> bool:

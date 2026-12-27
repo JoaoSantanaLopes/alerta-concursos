@@ -5,16 +5,29 @@ import scraper_ache
 import scraper_pci
 from config import carregar_config, conferir_cidades
 from filtros import FORA, ainda_aberto, avaliar, chave, resolver_regiao
-from localidades import carregar_estados, carregar_municipios
-from notificar import enviar
+from localidades import UFS, carregar_estados, carregar_municipios
+from notificar import avisar, enviar
 from repository import Dynamo, SQLite, ja_visto
 
 
-def buscar_novos(fonte, estados: list[dict], pessoas: list[dict], municipios: dict, repo) -> list[dict]:
-    """Concursos da fonte que interessam a alguém e ainda não foram enviados."""
-    listados = fonte.listar(estados, any(p["incluir_nacional"] for p in pessoas))
-    if not listados:
-        raise RuntimeError("listagem vazia: o site provavelmente mudou")
+# Segundos de busca. O Lambda é encerrado em 240 e precisa de folga para enviar o que achou.
+TEMPO_DE_BUSCA = 150
+
+
+def buscar_novos(fonte, estados: list[dict], pessoas: list[dict], municipios: dict, repo,
+                 fim: float, erros: list[str]) -> list[dict]:
+    """Concursos da fonte que interessam a alguém e ainda não foram enviados. Anota os 'erros'."""
+    listados, falhas = [], 0
+    for secao in fonte.secoes(estados, any(p["incluir_nacional"] for p in pessoas)):
+        try:
+            listados += fonte.listar(*secao)
+        except Exception as e:
+            erros.append(f"{fonte.NOME}, página {secao[0]}: {e}")
+            falhas += 1
+            if falhas == 2:  # fora do ar: não gasta o tempo da outra fonte
+                break
+    if not listados and not falhas:
+        erros.append(f"{fonte.NOME}: listagem vazia, o site provavelmente mudou")
 
     filtro = hashlib.md5(str(pessoas).encode()).hexdigest()
     candidatos = [
@@ -26,16 +39,20 @@ def buscar_novos(fonte, estados: list[dict], pessoas: list[dict], municipios: di
     print(f"{fonte.NOME}: abrindo {len(candidatos)} de {len(listados)} notícia(s)...")
 
     novos, lidos = [], 0
-    for concurso in candidatos:
+    for i, concurso in enumerate(candidatos):
+        if time.monotonic() > fim:
+            erros.append(f"{fonte.NOME}: faltou tempo, {len(candidatos) - i} notícia(s) ficaram para a próxima")
+            candidatos = candidatos[:i]
+            break
         time.sleep(0.3)
         try:
             concurso = fonte.detalhar(concurso)
         except Exception as e:
-            print(f"  ⚠️ Erro ao abrir {concurso['Link']}: {e}")
+            print(f"  Erro ao abrir {concurso['Link']}: {e}")
             continue
         if not concurso["Cargos"]:
             continue
-        lidos += 1
+        lidos += concurso["Inscrição Até"] != "-"
         avaliado = avaliar(concurso, pessoas, municipios) if ainda_aberto(concurso) else None
         if avaliado:
             novos.append(avaliado)
@@ -43,8 +60,9 @@ def buscar_novos(fonte, estados: list[dict], pessoas: list[dict], municipios: di
             agora = datetime.now(timezone.utc).isoformat()
             repo.gravar(concurso["Link"], concurso=concurso["Concurso"], descartado_em=agora, filtro=filtro)
 
-    if len(candidatos) >= 5 and not lidos:
-        raise RuntimeError("nenhuma notícia pôde ser lida: o site mudou ou está bloqueando")
+    if len(candidatos) >= 5 and lidos < len(candidatos) / 2:
+        erros.append(f"{fonte.NOME}: só {lidos} de {len(candidatos)} notícias lidas com cargos e prazo, "
+                     "o site mudou ou está bloqueando")
     return novos
 
 
@@ -63,9 +81,17 @@ def tirar_repetidos(novos: list[dict], municipios: dict, repo) -> list[dict]:
 
 
 def main(event=None, context=None):
-    estados = carregar_estados()
-    cfg = carregar_config(list(estados))
-    pessoas = cfg["pessoas"]
+    cfg = carregar_config(UFS.split("|"))
+    try:
+        executar(cfg)
+    except Exception as e:
+        avisar(f"⚠️ Problema na busca de concursos: {e}", cfg["notificacao"])
+        raise
+
+
+def executar(cfg: dict) -> None:
+    fim = time.monotonic() + TEMPO_DE_BUSCA
+    estados, pessoas = carregar_estados(), cfg["pessoas"]
 
     # Soma o que todos pediram, para buscar cada estado uma vez só.
     ufs = sorted({uf for p in pessoas for uf in p["ufs"]})
@@ -78,7 +104,7 @@ def main(event=None, context=None):
     novos, erros = [], []
     for fonte in (scraper_pci, scraper_ache):
         try:
-            novos += buscar_novos(fonte, [estados[uf] for uf in ufs], pessoas, municipios, repo)
+            novos += buscar_novos(fonte, [estados[uf] for uf in ufs], pessoas, municipios, repo, fim, erros)
         except Exception as e:
             # Uma fonte fora do ar não impede o aviso da outra.
             erros.append(f"{fonte.NOME}: {e}")
