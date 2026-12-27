@@ -3,7 +3,7 @@ import bot
 import scraper_ache
 import scraper_pci
 from config import carregar_config
-from filtros import FORA, ainda_aberto, avaliar, chave, resolver_regiao
+from filtros import FORA, ainda_aberto, avaliar, chave, paga_pouco, resolver_regiao
 from localidades import carregar_estados, carregar_municipios
 from notificar import avisar, enviar
 from repository import Dynamo, SQLite, assinar, compactar, descompactar
@@ -31,7 +31,7 @@ def ler_novos(fonte, estados: list[dict], pessoas: dict, municipios: dict, repo,
     lidos, candidatos = [], []
     for c in filter(ainda_aberto, listados):
         interessados = [id_ for id_, p in pessoas.items()
-                        if resolver_regiao(c, c["Concurso"], p, municipios) != FORA]
+                        if resolver_regiao(c, c["Concurso"], p, municipios) != FORA and not paga_pouco(c, p)]
         registro = repo.ler(c["Link"]) if interessados else {}
         recebido = registro.get("enviado_para", {})
         item = {"Assinatura": assinar(c), "Recebido": recebido, "Concurso": c,

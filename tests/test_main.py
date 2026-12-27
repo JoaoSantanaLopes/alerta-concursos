@@ -105,6 +105,14 @@ class Busca(unittest.TestCase):
         entrou = {"ana": {**TI, "area": {"radicais": ["gari"]}}, "bia": {**TI, "pausado": True}, "caio": incompleta}
         self.assertEqual(self.rodar(f, entrou=entrou), {"dono": [], "ana": ["1"]})
 
+    def test_salario_minimo(self):
+        f = fonte("PCI", {"Link": "1", "Salário Até": "R$ 2.000,00"}, {"Link": "2", "Salário Até": "R$ 9.000,00"},
+                  {"Link": "3", "Salário Até": "R$ 9.000,00", "Cargos": ["Analista de Sistemas - R$ 2.000,00"]})
+        self.assertEqual(self.rodar(f, entrou={"dono": {**TI, "salario_minimo": 3000}}), {"dono": ["2"]})
+        self.assertEqual(f.abertas, ["2", "3"])
+        self.assertEqual(self.rodar(f, entrou={"dono": TI}), {"dono": ["3", "1"]})
+        self.assertEqual(f.abertas, ["2", "3", "1"])
+
     def test_ninguem_cadastrado_e_erro(self):
         self.pessoas = {}
         self.rodar(fonte("PCI"))

@@ -75,6 +75,18 @@ def aceita_local(cargo: str, ufs) -> bool:
     return not citadas or bool(set(citadas) & set(ufs))
 
 
+def paga_pouco(concurso: dict, pessoa: dict, cargo: str = "") -> bool:
+    """
+    Compara com o salário do cargo ou, se a notícia não disser, com o maior do edital.
+    Sem valor, ou com valor por hora, não dá para saber, e o concurso continua valendo.
+    """
+    valores = re.findall(VALOR, cargo) or re.findall(VALOR, concurso.get("Salário Até", "-"))
+    if not valores or any("hora" in v for v in valores):
+        return False
+    numeros = [re.search(r"\d[\d.]*(?:,\d\d)?", v)[0].replace(".", "").replace(",", ".") for v in valores]
+    return max(map(float, numeros)) < pessoa.get("salario_minimo", 0)
+
+
 def descrever_salario(concurso: dict, cargos: list[str]) -> str:
     """O salário dos cargos encontrados ou, se a notícia não disser, a faixa do edital."""
     valores = list(dict.fromkeys(v for c in cargos for v in re.findall(VALOR, c)))
@@ -91,7 +103,7 @@ def descrever_salario(concurso: dict, cargos: list[str]) -> str:
 def avaliar(concurso: dict, pessoa: dict, municipios: dict) -> dict | None:
     """O concurso com 'Cargos Encontrados' e 'Região', ou None se não interessa à pessoa."""
     cargos = [c for c in cargos_da_area(concurso["Cargos"], pessoa["area"])
-              if aceita_local(c, pessoa["lugares"])]
+              if aceita_local(c, pessoa["lugares"]) and not paga_pouco(concurso, pessoa, c)]
     if not cargos:
         return None
     texto = " | ".join([concurso["Concurso"], concurso["Corpo"], *concurso["Cargos"]])

@@ -70,6 +70,10 @@ vazia vale o estado inteiro. Um cargo com local fora deles, como "Informática (
 * `area`: o nome de uma das áreas do `config.yaml` ou as próprias regras, como
 `{"radicais": ["enferm"]}`
 
+* `salario_minimo`: opcional. Descarta o cargo que paga menos ou, se a notícia não disser
+quanto ele paga, o edital em que o maior salário é menor. Sem salário informado, o concurso
+continua valendo
+
 A região é resolvida contra a lista oficial de municípios dos estados escolhidos
 (API do IBGE), procurando nomes de cidade no título do concurso, no texto da
 notícia e nos cargos:
@@ -160,10 +164,10 @@ banco:
 
 ## Cadastro pelo bot
 
-Quem abre o link `https://t.me/<bot>?start=<CONVITE>` escolhe a área, os lugares e se quer
-nacionais. Para o lugar, basta uma cidade: o bot descobre o estado e oferece só ela, a região
+Quem abre o link `https://t.me/<bot>?start=<CONVITE>` escolhe a área, os lugares, se quer
+nacionais e o menor salário. Para o lugar, basta uma cidade: o bot descobre o estado e oferece só ela, a região
 dela (a região imediata do IBGE) ou o estado inteiro. Dá para somar outros lugares, em até 5
-estados. Depois a pessoa usa `/preferencias`, `/pausar`, `/voltar` e `/sair`. Quem não tem
+estados. Depois a pessoa usa `/preferencias`, `/salario`, `/pausar`, `/voltar` e `/sair`. Quem não tem
 o convite não entra, e quem bloqueia o bot fica pausado.
 
 O Telegram chama o próprio Lambda. Para ligar:
@@ -178,7 +182,7 @@ O Telegram chama o próprio Lambda. Para ligar:
 ## Como funciona
 
 1. Soma os estados pedidos e lista os concursos deles e os nacionais em cada fonte
-2. Descarta pelo título quem está encerrado ou cita cidade fora da região
+2. Descarta pela listagem quem está encerrado, cita cidade fora da região ou paga menos que o mínimo
 3. Compara com o banco para abrir só as páginas novas; as já lidas vêm do banco
 4. Abre cada notícia nova e pega cargos, prazo e texto
 5. Para cada pessoa, mantém o que tem vaga na área dela e não está fora da região

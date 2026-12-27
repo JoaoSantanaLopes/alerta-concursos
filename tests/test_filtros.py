@@ -5,7 +5,7 @@ import yaml
 import tests  # noqa: F401  (inclui src no caminho)
 from filtros import (
     FORA, INDETERMINADO, NA_REGIAO, aceita_local, ainda_aberto, cargos_da_area, chave,
-    descrever_salario, resolver_regiao,
+    descrever_salario, paga_pouco, resolver_regiao,
 )
 from localidades import compilar_municipios
 
@@ -114,6 +114,22 @@ class Filtros(unittest.TestCase):
         ]:
             with self.subTest(esperado):
                 self.assertEqual(descrever_salario(dados, cargos), esperado)
+
+    def test_salario_minimo(self):
+        for maior, cargo, esperado in [
+            ("R$ 2.800,00", "", True),
+            ("R$ 3.000,00", "", False),
+            ("-", "", False),
+            ("R$ 8.628,87", "Técnico", False),
+            ("R$ 8.628,87", "Técnico - R$ 1.622,41", True),
+            ("R$ 2.072,81", "Analista - R$ 4.748,00", False),
+            ("R$ 8.628,87", "Técnico, de R$ 1.622,41 a R$ 3.500,00", False),
+            ("R$ 23,22 por hora-aula", "", False),
+            ("R$ 8.628,87", "Professor - R$ 23,22 por hora-aula", False),
+        ]:
+            with self.subTest(maior=maior, cargo=cargo):
+                self.assertEqual(paga_pouco({"Salário Até": maior}, {"salario_minimo": 3000}, cargo), esperado)
+                self.assertFalse(paga_pouco({"Salário Até": maior}, {}, cargo))
 
     def test_prazo(self):
         hoje = date.today()
