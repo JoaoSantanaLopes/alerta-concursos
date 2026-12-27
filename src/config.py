@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import yaml
 from dotenv import load_dotenv
-from localidades import encontrar
 
 
 # A última é o endereço do dono, que recebe os avisos de problema.
@@ -25,11 +24,3 @@ def carregar_config(caminho: str = "config.yaml") -> dict:
 
     cfg["dono"] = os.environ[CREDENCIAIS[canal][-1]]
     return cfg
-
-
-def conferir_cidades(pessoas: dict, municipios: dict) -> None:
-    for pessoa in pessoas.values():
-        erradas = [c for c in pessoa["cidades"]
-                   if not any(encontrar(f"de {c.title()}", municipios[uf]) for uf in pessoa["ufs"])]
-        if erradas:
-            raise ValueError(f"Cidade não encontrada nos estados escolhidos: {', '.join(erradas)}")

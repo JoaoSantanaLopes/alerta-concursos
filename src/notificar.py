@@ -70,7 +70,8 @@ def _formatar(concurso: dict) -> str:
     ])
 
 
-def _telegram(texto: str, destino: str) -> bool:
+def _telegram(texto: str, destino: str, opcoes: list[str] | None = None) -> bool:
+    """As 'opcoes' viram botões, que respondem com o próprio texto."""
     url = f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage"
     mensagem = {
         "chat_id": destino,
@@ -78,6 +79,9 @@ def _telegram(texto: str, destino: str) -> bool:
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
     }
+    if opcoes:
+        mensagem["reply_markup"] = {"keyboard": [[o] for o in opcoes], "one_time_keyboard": True,
+                                    "resize_keyboard": True}
     try:
         resposta = requests.post(url, json=mensagem, timeout=30)
     except requests.RequestException as e:

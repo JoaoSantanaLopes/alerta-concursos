@@ -2,7 +2,7 @@
 
 # Áreas que cada pessoa pode escolher, pelo nome.
 areas:
-  ti:
+  TI:
     # Sempre contam. Casam início de palavra: "comput" pega computação, computador,
     # computacional. Prefira o radical à palavra inteira, para não perder variações.
     radicais:

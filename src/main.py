@@ -1,23 +1,21 @@
-import hashlib
-import json
 import time
-from datetime import datetime, timezone
+import bot
 import scraper_ache
 import scraper_pci
-from config import carregar_config, conferir_cidades
+from config import carregar_config
 from filtros import FORA, ainda_aberto, avaliar, chave, resolver_regiao
 from localidades import carregar_estados, carregar_municipios
 from notificar import avisar, enviar
-from repository import Dynamo, SQLite, lido_ha_pouco
+from repository import Dynamo, SQLite, assinar, compactar, descompactar
 
 
-# Segundos de busca. O Lambda é encerrado em 240 e precisa de folga para enviar o que achou.
-TEMPO_DE_BUSCA = 150
+# Segundos de busca. O Lambda é encerrado em 300 e precisa de folga para enviar o que achou.
+TEMPO_DE_BUSCA = 200
 
 
 def ler_novos(fonte, estados: list[dict], pessoas: dict, municipios: dict, repo, fim: float,
               erros: list[str]) -> list[dict]:
-    """Lê as notícias que podem interessar a quem ainda não as recebeu. Anota os 'erros'."""
+    """Junta as notícias já guardadas às novas, que são as únicas abertas. Anota os 'erros'."""
     listados, falhas = [], 0
     for secao in fonte.secoes(estados, any(p["incluir_nacional"] for p in pessoas.values())):
         try:
@@ -30,43 +28,43 @@ def ler_novos(fonte, estados: list[dict], pessoas: dict, municipios: dict, repo,
     if not listados and not falhas:
         erros.append(f"{fonte.NOME}: listagem vazia, o site provavelmente mudou")
 
-    # O filtro muda quando alguém entra ou muda as preferências, e aí tudo é lido de novo.
-    filtro = hashlib.md5(json.dumps(pessoas, sort_keys=True).encode()).hexdigest()
-    leitura = {"lido_em": datetime.now(timezone.utc).isoformat(), "filtro": filtro}
-    candidatos = []
+    lidos, candidatos = [], []
     for c in filter(ainda_aberto, listados):
         interessados = [id_ for id_, p in pessoas.items()
                         if resolver_regiao(c, c["Concurso"], p, municipios) != FORA]
         registro = repo.ler(c["Link"]) if interessados else {}
-        c["Recebido"] = registro.get("enviado_para", {})
-        c["Pendentes"] = [id_ for id_ in interessados if id_ not in c["Recebido"]]
-        if c["Pendentes"] and not lido_ha_pouco(registro, filtro):
-            candidatos.append(c)
-    print(f"{fonte.NOME}: abrindo {len(candidatos)} de {len(listados)} notícia(s)...")
+        recebido = registro.get("enviado_para", {})
+        item = {"Assinatura": assinar(c), "Recebido": recebido, "Concurso": c,
+                "Pendentes": [id_ for id_ in interessados if id_ not in recebido]}
+        if registro.get("assinatura") == item["Assinatura"]:
+            lidos.append({**item, "Pagina": descompactar(registro["pagina"]), "Gravar": False})
+        elif item["Pendentes"]:
+            candidatos.append(item)
+    print(f"{fonte.NOME}: abrindo {len(candidatos)} de {len(listados)} notícia(s), {len(lidos)} já guardada(s)...")
 
-    lidos, completos = [], 0
-    for i, concurso in enumerate(candidatos):
+    novas, completas = [], 0
+    for i, item in enumerate(candidatos):
         if time.monotonic() > fim:
             erros.append(f"{fonte.NOME}: faltou tempo, {len(candidatos) - i} notícia(s) ficaram para a próxima")
             candidatos = candidatos[:i]
             break
         time.sleep(0.3)
+        c = item["Concurso"]
         try:
-            concurso = fonte.detalhar(concurso)
+            pagina = fonte.detalhar(c)
         except Exception as e:
-            print(f"  Erro ao abrir {concurso['Link']}: {e}")
+            print(f"  Erro ao abrir {c['Link']}: {e}")
             continue
-        if not concurso["Cargos"]:
+        if not pagina["Cargos"]:
             continue
-        completos += concurso["Inscrição Até"] != "-"
-        avisos = {id_: avaliar(concurso, pessoas[id_], municipios)
-                  for id_ in concurso["Pendentes"] if ainda_aberto(concurso)}
-        lidos.append({**concurso, "Leitura": leitura, "Avisos": {id_: aviso for id_, aviso in avisos.items() if aviso}})
+        completas += pagina["Inscrição Até"] != "-"
+        # Guarda só o que a página acrescenta à listagem.
+        novas.append({**item, "Gravar": True, "Pagina": {k: v for k, v in pagina.items() if c.get(k) != v}})
 
-    if len(candidatos) >= 5 and completos < len(candidatos) / 2:
-        erros.append(f"{fonte.NOME}: só {completos} de {len(candidatos)} notícias lidas com cargos e prazo, "
+    if len(candidatos) >= 5 and completas < len(candidatos) / 2:
+        erros.append(f"{fonte.NOME}: só {completas} de {len(candidatos)} notícias lidas com cargos e prazo, "
                      "o site mudou ou está bloqueando")
-    return lidos
+    return lidos + novas
 
 
 def tirar_repetidos(avisos: list[dict], id_: str, municipios: dict, repo) -> list[dict]:
@@ -83,27 +81,30 @@ def tirar_repetidos(avisos: list[dict], id_: str, municipios: dict, repo) -> lis
 
 def main(event=None, context=None):
     cfg = carregar_config()
+    banco = cfg["banco"]
+    repo = Dynamo(**banco["dynamo"]) if banco["tipo"] == "dynamo" else SQLite(banco["caminho"])
+    if "requestContext" in (event or {}):  # veio do Telegram, e não do agendamento
+        return bot.receber(event, cfg["areas"], repo)
     try:
-        executar(cfg)
+        executar(cfg, repo)
     except Exception as e:
         avisar(f"⚠️ Problema na busca de concursos: {e}", cfg["dono"], cfg["notificacao"])
         raise
 
 
-def executar(cfg: dict) -> None:
+def executar(cfg: dict, repo) -> None:
     fim = time.monotonic() + TEMPO_DE_BUSCA
-    banco = cfg["banco"]
-    repo = Dynamo(**banco["dynamo"]) if banco["tipo"] == "dynamo" else SQLite(banco["caminho"])
-    pessoas = {id_: {**p, "area": cfg["areas"][p["area"]]}
-               for id_, p in repo.ler("pessoas").get("pessoas", {}).items()}
+    # Fica de fora quem pausou ou ainda não respondeu a última pergunta do cadastro.
+    pessoas = {id_: {**{campo: p[campo] for campo in bot.PERGUNTAS}, "area": cfg["areas"].get(str(p["area"]), p["area"])}
+               for id_, p in repo.ler("pessoas").get("pessoas", {}).items()
+               if "incluir_nacional" in p and not p.get("pausado")}
     if not pessoas:
-        raise RuntimeError("ninguém cadastrado no banco")
+        raise RuntimeError("ninguém cadastrado")
 
     # Soma o que todos pediram, para buscar cada estado uma vez só.
     estados = carregar_estados()
     ufs = sorted({uf for p in pessoas.values() for uf in p["ufs"]})
     municipios = {uf: carregar_municipios(uf) for uf in ufs}
-    conferir_cidades(pessoas, municipios)
 
     lidos, erros = [], []
     for fonte in (scraper_pci, scraper_ache):
@@ -113,23 +114,27 @@ def executar(cfg: dict) -> None:
             # Uma fonte fora do ar não impede o aviso da outra.
             erros.append(f"{fonte.NOME}: {e}")
 
-    falhas = set()
-    for numero, id_ in enumerate(pessoas, 1):
-        avisos = [c["Avisos"][id_] for c in lidos if id_ in c["Avisos"]]
+    for numero, (id_, pessoa) in enumerate(pessoas.items(), 1):
+        pendentes = [{**item["Concurso"], **item["Pagina"]} for item in lidos if id_ in item["Pendentes"]]
+        avisos = [a for c in pendentes if ainda_aberto(c) and (a := avaliar(c, pessoa, municipios))]
         novos = tirar_repetidos(avisos, id_, municipios, repo)
         enviados = enviar(novos, id_, cfg["notificacao"])
-        falhas |= {(id_, c["Link"]) for c in novos if c not in enviados}
         for c in enviados:
             if c["Chave"]:
                 recebido = repo.ler(c["Chave"]).get("enviado_para", {})
                 repo.gravar(c["Chave"], concurso=c["Concurso"], enviado_para={**recebido, id_: c["Fonte"]})
+        # O repetido conta como recebido. O que falhou é tentado de novo na próxima.
+        entregues = {a["Link"] for a in avisos} - {c["Link"] for c in novos if c not in enviados}
+        for item in lidos:
+            if item["Concurso"]["Link"] in entregues:
+                item["Recebido"][id_] = item["Concurso"]["Fonte"]
+                item["Gravar"] = True
         print(f"Pessoa {numero}: {len(enviados)} de {len(novos)} concurso(s) enviados.")
 
-    for c in lidos:
-        entregues = {id_: c["Fonte"] for id_ in c["Avisos"] if (id_, c["Link"]) not in falhas}
-        # Se faltou alguém, não conta como lido, para tentar de novo na próxima.
-        leitura = c["Leitura"] if len(entregues) == len(c["Avisos"]) else {}
-        repo.gravar(c["Link"], concurso=c["Concurso"], enviado_para={**c["Recebido"], **entregues}, **leitura)
+    for item in lidos:
+        if item["Gravar"]:
+            repo.gravar(item["Concurso"]["Link"], concurso=item["Concurso"]["Concurso"], enviado_para=item["Recebido"],
+                        assinatura=item["Assinatura"], pagina=compactar(item["Pagina"]))
 
     if erros:
         raise RuntimeError("; ".join(erros))

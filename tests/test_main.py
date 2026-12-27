@@ -6,7 +6,7 @@ import main
 from localidades import compilar_municipios
 from repository import SQLite
 
-MUNICIPIOS = {"MG": compilar_municipios(["Betim"])}
+MUNICIPIOS = {"MG": compilar_municipios(["Betim"]), "SP": compilar_municipios(["Santos"])}
 
 
 AREAS = {"ti": {"radicais": ["sistema"]}, "saude": {"radicais": ["medic"]}}
@@ -19,11 +19,13 @@ def fonte(nome, *itens):
         abertas.append(c["Link"])
         if c.get("falha"):
             raise OSError("fora do ar")
-        return {**c, "Corpo": "texto"}
+        return {**c, "Cargos": cargos[c["Link"]], "Corpo": "texto"}
 
     abertas = []
     lista = [{"Fonte": nome, "Concurso": "Prefeitura de Betim", "UFs": ["MG"], "Situação": "",
               "Inscrição Até": "04/02/2099", "Cargos": ["Analista de Sistemas"], **i} for i in itens]
+    cargos = {c["Link"]: c.pop("Cargos") for c in lista}
+
     def listar(secao):
         if secao == "fora":
             raise OSError("página fora do ar")
@@ -49,14 +51,14 @@ class Busca(unittest.TestCase):
         recebidos, self.erro = {}, ""
         self.pessoas.update(entrou or {})
         self.repo.gravar("pessoas", pessoas=self.pessoas)
-        cfg = {"dono": "dono", "areas": AREAS, "notificacao": {}, "banco": {"tipo": "sqlite", "caminho": ""}}
+        cfg = {"dono": "dono", "areas": AREAS, "notificacao": {}}
         with patch.multiple(
-            "main", SQLite=lambda _: self.repo, carregar_estados=lambda: {"MG": {}}, TEMPO_DE_BUSCA=tempo,
+            "main", carregar_estados=lambda: {"MG": {}, "SP": {}}, TEMPO_DE_BUSCA=tempo,
             carregar_municipios=MUNICIPIOS.get, enviar=enviar,
             scraper_pci=fontes[0], scraper_ache=fontes[1] if len(fontes) > 1 else fonte("vazia", {"Link": "0", "UFs": ["RJ"]}),
         ):
             try:
-                main.executar(cfg)
+                main.executar(cfg, self.repo)
             except RuntimeError as e:
                 self.erro = str(e)
         return recebidos
@@ -72,11 +74,34 @@ class Busca(unittest.TestCase):
         self.assertEqual(self.rodar(f), {"dono": ["1"]})
         self.assertEqual(self.rodar(f, entrou={"ana": TI}), {"dono": [], "ana": ["1"]})
         self.assertEqual(self.rodar(f), {"dono": [], "ana": []})
+        self.assertEqual(f.abertas, ["1"])
 
     def test_quem_muda_de_area_recebe_os_abertos_da_nova(self):
         f = fonte("PCI", {"Link": "1", "Cargos": ["Médico"]})
         self.assertEqual(self.rodar(f), {"dono": []})
         self.assertEqual(self.rodar(f, entrou={"dono": SAUDE}), {"dono": ["1"]})
+        self.assertEqual(f.abertas, ["1"])
+
+    def test_so_reabre_se_a_listagem_mudar(self):
+        gari, analista = {"Link": "1", "Cargos": ["Gari"]}, {"Link": "1", "Cargos": ["Analista de Sistemas"]}
+        self.rodar(fonte("PCI", {**gari, "Situação": "Abre em janeiro"}))
+        iguais, mudou = fonte("PCI", gari), fonte("PCI", {**analista, "Inscrição Até": "05/02/2099"})
+        self.assertEqual(self.rodar(iguais), {"dono": []})
+        self.assertEqual(iguais.abertas, [])
+        self.assertEqual(self.rodar(mudou), {"dono": ["1"]})
+        self.assertEqual(mudou.abertas, ["1"])
+
+    def test_quem_entra_so_por_outro_estado_nao_reabre_este(self):
+        f = fonte("PCI", {"Link": "1", "Cargos": ["Médico"]}, {"Link": "2", "UFs": ["SP"], "Concurso": "Prefeitura de Santos"})
+        self.rodar(f)
+        self.assertEqual(self.rodar(f, entrou={"bia": {**TI, "ufs": ["SP"]}}), {"dono": [], "bia": ["2"]})
+        self.assertEqual(f.abertas, ["1", "2"])
+
+    def test_area_propria_pausa_e_cadastro_incompleto(self):
+        f = fonte("PCI", {"Link": "1", "Cargos": ["Gari"]})
+        incompleta = {campo: v for campo, v in TI.items() if campo != "incluir_nacional"}
+        entrou = {"ana": {**TI, "area": {"radicais": ["gari"]}}, "bia": {**TI, "pausado": True}, "caio": incompleta}
+        self.assertEqual(self.rodar(f, entrou=entrou), {"dono": [], "ana": ["1"]})
 
     def test_ninguem_cadastrado_e_erro(self):
         self.pessoas = {}
@@ -87,6 +112,7 @@ class Busca(unittest.TestCase):
         f = fonte("PCI", {"Link": "1"})
         self.assertEqual(self.rodar(f, entrou={"ana": TI}, bloqueou=["ana"]), {"dono": ["1"], "ana": []})
         self.assertEqual(self.rodar(f), {"dono": [], "ana": ["1"]})
+        self.assertEqual(f.abertas, ["1"])
 
     def test_nao_abre_estado_que_ninguem_pediu(self):
         f = fonte("PCI", {"Link": "1", "UFs": ["RJ"]})
@@ -134,7 +160,7 @@ class Busca(unittest.TestCase):
         self.assertEqual(self.rodar(f), {"dono": ["1", "2"]})
 
     def test_falha_vira_aviso_para_o_dono(self):
-        cfg = {"dono": "dono", "notificacao": {"canal": "telegram"}}
+        cfg = {"dono": "dono", "notificacao": {"canal": "telegram"}, "banco": {"tipo": "sqlite", "caminho": ":memory:"}}
         with patch("main.carregar_config", return_value=cfg), patch("notificar._telegram") as telegram, \
                 patch("main.executar", side_effect=OSError("<IBGE>")), self.assertRaises(OSError):
             main.main()

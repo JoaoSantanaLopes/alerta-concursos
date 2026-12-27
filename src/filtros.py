@@ -53,7 +53,7 @@ def cargos_da_area(cargos: list[str], area: dict) -> list[str]:
     """
     def juntar(lista, fim=""):
         # Lista vazia não casa com nada, em vez de casar com tudo.
-        return "|".join(normalizar(item) + fim for item in area.get(lista) or []) or "(?!)"
+        return "|".join(re.escape(normalizar(item)) + fim for item in area.get(lista) or []) or "(?!)"
 
     certas = juntar("radicais") + "|" + juntar("siglas", r"\b")
     # O complemento vem ligado por "de" ou "para", ou é um adjetivo: "sistemas elétricos".
@@ -89,11 +89,13 @@ def descrever_salario(concurso: dict, cargos: list[str]) -> str:
 
 def avaliar(concurso: dict, pessoa: dict, municipios: dict) -> dict | None:
     """O concurso com 'Cargos Encontrados' e 'Região', ou None se não interessa à pessoa."""
-    texto = " | ".join([concurso["Concurso"], concurso["Corpo"], *concurso["Cargos"]])
     cargos = [c for c in cargos_da_area(concurso["Cargos"], pessoa["area"])
               if aceita_local(c, pessoa["ufs"])]
+    if not cargos:
+        return None
+    texto = " | ".join([concurso["Concurso"], concurso["Corpo"], *concurso["Cargos"]])
     regiao = resolver_regiao(concurso, texto, pessoa, municipios)
-    if not cargos or regiao == FORA:
+    if regiao == FORA:
         return None
     return {**concurso, "Cargos Encontrados": " | ".join(cargos), "Região": regiao,
             "Salário": descrever_salario(concurso, cargos)}

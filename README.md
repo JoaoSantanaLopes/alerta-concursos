@@ -7,6 +7,7 @@ Busca concursos no PCI Concursos e no Ache Concursos, filtra por região e área
 ```
 src/
 ├── main.py           # Orquestra tudo
+├── bot.py            # Cadastro das pessoas pelo Telegram
 ├── config.py         # Lê e confere config.yaml e .env
 ├── scraper_pci.py    # Fonte: PCI Concursos
 ├── scraper_ache.py   # Fonte: Ache Concursos (RSS por estado)
@@ -51,13 +52,14 @@ python -m unittest discover -t . -s tests
 
 Quem recebe os avisos fica só no banco, no registro `pessoas`, com o chat ID ou e-mail de
 cada um. A busca é uma só, com a soma do que todos pediram; filtro, histórico e envio são
-por pessoa. Para cadastrar no SQLite, rode dentro de `src/`:
+por pessoa. No Lambda, cada um se cadastra pelo bot (veja abaixo). Para cadastrar no SQLite,
+rode dentro de `src/`:
 
 ```python
 from repository import SQLite
 
 SQLite("../output/notificados.db").gravar("pessoas", pessoas={
-    "<chat id>": {"ufs": ["MG"], "cidades": ["Belo Horizonte", "Betim"], "incluir_nacional": True, "area": "ti"},
+    "<chat id>": {"ufs": ["MG"], "cidades": ["Belo Horizonte", "Betim"], "incluir_nacional": True, "area": "TI"},
 })
 ```
 
@@ -66,7 +68,8 @@ SQLite("../output/notificados.db").gravar("pessoas", pessoas={
 
 * `cidades`: vazia vale o estado inteiro
 
-* `area`: o nome de uma das áreas do `config.yaml`
+* `area`: o nome de uma das áreas do `config.yaml` ou as próprias regras, como
+`{"radicais": ["enferm"]}`
 
 A região é resolvida contra a lista oficial de municípios dos estados escolhidos
 (API do IBGE), procurando nomes de cidade no título do concurso, no texto da
@@ -157,20 +160,35 @@ banco:
 | `SMTP_PASSWORD` | Senha de app do email (no Gmail, gere em [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)) |
 | `EMAIL_TO`      | Email destinatário                                                                                                       |
 
+## Cadastro pelo bot
+
+Quem abre o link `https://t.me/<bot>?start=<CONVITE>` responde área, estados (até 5), cidades
+e se quer nacionais. Depois usa `/preferencias`, `/pausar`, `/voltar` e `/sair`. Quem não tem
+o convite não entra, e quem bloqueia o bot fica pausado.
+
+O Telegram chama o próprio Lambda. Para ligar:
+
+1. Defina `CONVITE` nas variáveis do Lambda (letras, números, `_` e `-`)
+2. Dê ao Lambda 300 segundos de limite, para a busca de domingo
+3. Crie uma Function URL pública. O programa só aceita chamadas com o segredo combinado
+   com o Telegram
+4. Registre a URL no Telegram com `setWebhook`, usando `bot.segredo()` em `secret_token`,
+   `max_connections` 1 e `allowed_updates` com `message` e `my_chat_member`
+
 ## Como funciona
 
 1. Soma os estados pedidos e lista os concursos deles e os nacionais em cada fonte
 2. Descarta pelo título quem está encerrado ou cita cidade fora da região
-3. Compara com o histórico para abrir só as páginas novas
-4. Abre cada notícia e pega cargos, prazo e texto
+3. Compara com o banco para abrir só as páginas novas; as já lidas vêm do banco
+4. Abre cada notícia nova e pega cargos, prazo e texto
 5. Para cada pessoa, mantém o que tem vaga na área dela e não está fora da região
 6. Ignora o que já foi avisado por outra fonte (mesmo órgão e mesmo prazo)
 7. Mostra o salário do cargo quando a notícia informa; senão, a faixa do edital
 8. Marca com 🔄 o que é retificação, prorrogação ou reabertura
 9. Envia a cada pessoa, juntando os concursos em dois grupos: "na sua região" e "revisar"
    (região não confirmada)
-10. Guarda o que leu e quem recebeu. O que alguém ainda não recebeu é reavaliado depois de
-   7 dias, ou quando alguém entra ou muda as preferências
+10. Guarda o texto e os cargos de cada notícia e quem a recebeu. Uma página só é reaberta se a
+   listagem do site mostrar outro prazo, vagas, salário, nível ou título
 
 Se uma fonte falhar ou mudar de formato, o que foi achado ainda é enviado, você recebe
 um aviso no mesmo canal e a execução termina com erro.

@@ -9,7 +9,7 @@ from filtros import (
 )
 from localidades import compilar_municipios
 
-TI = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))["areas"]["ti"]
+TI = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))["areas"]["TI"]
 MUNICIPIOS = {
     "MG": compilar_municipios(["Belo Horizonte", "Betim", "Uberaba", "Florestal", "Datas", "João Pinheiro"]),
     "RJ": compilar_municipios(["Rio de Janeiro", "Niterói"]),
@@ -62,6 +62,10 @@ class Filtros(unittest.TestCase):
     def test_area_com_listas_vazias(self):
         area = {"radicais": ["enferm"], "siglas": [], "ambiguas": None}
         self.assertEqual(cargos_da_area(["Enfermeiro", "Médico"], area), ["Enfermeiro"])
+
+    def test_palavra_digitada_nao_vira_regex(self):
+        self.assertEqual(cargos_da_area(["Médico", "Técnico (a)"], {"radicais": [".*", "(a"]}), [])
+        self.assertEqual(cargos_da_area(["Analista de RH"], {"siglas": ["RH"]}), ["Analista de RH"])
 
     def test_local_do_cargo(self):
         for cargo, esperado in {
