@@ -1,7 +1,9 @@
 # Preferências de busca.
 
 regiao:
-  # Estados a buscar, pelas siglas do IBGE. Use "todos" para o Brasil inteiro.
+  # Estados em que você aceitaria trabalhar, pelas siglas do IBGE. Use "todos" para o
+  # Brasil inteiro. Cargo nacional com local fora deles, como "Informática (Manaus-AM)",
+  # é descartado.
   ufs:
     - MG
 
@@ -10,7 +12,8 @@ regiao:
 
   # Municípios de interesse. O que citar cidade fora desta lista é descartado;
   # o que não citar cidade nenhuma vai para o grupo "revisar" em vez de sumir.
-  # Use "todas" para aceitar qualquer cidade dos estados acima.
+  # Use "todas" para aceitar qualquer cidade dos estados acima. Estado sem nenhuma
+  # cidade nesta lista vale inteiro.
   cidades:
     - Belo Horizonte
     - Betim
@@ -49,59 +52,62 @@ regiao:
     - São Joaquim de Bicas
 
 area:
-  # Radicais casam início de palavra: "comput" pega computação, computador,
-  # computacional. Prefira o radical à palavra inteira — é o que evita perder
-  # variações como "Analista de Sistema" no singular.
+  # Sempre contam. Casam início de palavra: "comput" pega computação, computador,
+  # computacional. Prefira o radical à palavra inteira, para não perder variações.
   radicais:
-    - informat
-    - tecnolog
+    - informatic
     - comput
-    - sistema
     - software
     - hardware
-    - program
+    - programad
+    - programac
     - desenvolvedor
-    - banco de dados
-    - analise de dados
-    - ciencia de dados
-    - cientista de dados
+    - de dados
+    - inteligencia artificial
     - gestao da informacao
-    - processamento de dados
     - seguranca da informacao
-    - infraestrutura
+    - analista de sistema
+    - analise de sistema
+    - desenvolvimento de sistema
     - cibernetic
     - devops
-    - rede
+    - internet
     - web
     - digital
-    - suport
+    - digitai
 
   siglas:
     - ti
     - tic
+    - ia
 
+  # Contam, menos quando vêm seguidas de outra área: "Técnico em Redes" entra,
+  # "Rede de Proteção" não.
+  ambiguas:
+    - sistema
+    - tecnologia
+    - rede
+    - suporte
+    - infraestrutura
 
-  # Trechos apagados antes de procurar os radicais. O que sobra do cargo ainda
-  # vale, então "Professor EBTT - Informática" continua entrando.
+  # Além dos radicais e siglas, o que pode vir depois de uma palavra ambígua:
+  # "Sistemas Operacionais", "Suporte Técnico", "Redes de Comunicação".
+  complementos:
+    - informac
+    - comunicac
+    - operac
+    - inteligent
+    - embarcad
+    - corporativ
+    - tecnic
+    - acesso
+    - locais
+
+  # Trechos apagados antes da busca. O que sobra do cargo ainda vale.
   exclusoes:
-    - sistema de tratamento
-    - sistema de abastecimento
-    - sistema unico de saude
-    - ensino basico, tecnico e tecnologico
-    - histologia dos sistemas
-    - programa de
-    - programa saude
-    - programa crianca
-    - suporte administrativo
-    - suporte nutricional
-    - suporte pedagogico
-    - suporte psicossocial
-    - suporte basico de vida
-    - suporte avancado de vida
-    - rede de urgencia
-    - rede de saude
-    - rede municipal
-    - rede de ensino
+    - educacao, ciencia e tecnologia
+    - rede sarah
+    - rede hu brasil
 
 notificacao:
   canal: telegram  # telegram | email
@@ -111,7 +117,7 @@ notificacao:
     smtp_port: 587
 
 banco:
-  tipo: dynamo              # sqlite | postgres | dynamo
+  tipo: dynamo              # sqlite | dynamo
 
   caminho: output/notificados.db   # usado só quando tipo=sqlite
 
@@ -120,39 +126,3 @@ banco:
   dynamo:
     tabela: alerta-concursos-notificados
     regiao: sa-east-1
-
-analise_ia:
-  habilitado: false
-  tipo: ollama                      # gemini | ollama
-
-  # Modelo escolhido.
-  # Para gemini: gemini-2.5-flash, gemini-2.5-pro, etc.
-  # Para ollama: gemma3, llama3.1, qwen2.5, etc. (precisa estar puxado via `ollama pull`)
-  modelo: llama3.1
-
-  # Usados apenas quando tipo=ollama
-  host: http://localhost:11434
-  max_chars: 8000
-
-  # Prompt enviado ao modelo junto com o texto da notícia do concurso.
-  # IMPORTANTE:
-  # - NÃO peça markdown na resposta (a notificação envia como texto puro)
-  # - Mantenha o limite de ~500 palavras (mensagens longas são truncadas)
-  prompt: |
-    Analise esta notícia de concurso público e extraia APENAS informações
-    sobre cargos da área de Tecnologia da Informação.
-
-    Responda no formato abaixo, sem formatação markdown, sem negrito, sem asteriscos:
-
-    Cargo: (nome)
-    Vagas: (imediatas + cadastro reserva)
-    Salário: (valor)
-    Requisitos: (formação e experiência em uma linha)
-    Data da prova: (data ou "não informada")
-    Regime: (CLT/estatutário/temporário)
-    Carga horária: (horas semanais)
-
-    Se a notícia não trouxer alguma informação, escreva "não informada".
-    Se não houver cargos de TI, responda apenas: "Sem cargos de TI neste concurso."
-
-    Seja breve. Máximo 500 palavras.

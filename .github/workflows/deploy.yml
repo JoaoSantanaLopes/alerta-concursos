@@ -24,9 +24,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Montar pacote
+      - name: Testar e montar pacote
         run: |
           pip install -q -r requirements-lambda.txt --target pacote
+          PYTHONPATH=pacote python -m unittest discover -t . -s tests
           cp src/*.py config.yaml pacote/
           find pacote -type d -name '__pycache__' -prune -exec rm -rf {} +
           cd pacote && zip -qr ../deploy.zip .
